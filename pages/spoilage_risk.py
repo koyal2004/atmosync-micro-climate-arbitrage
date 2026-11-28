@@ -298,6 +298,35 @@ def render():
     st.plotly_chart(fig_stress_comp, use_container_width=True)
 
     # ------------------------------------------------------------------
+    # Shipments Requiring Immediate Attention (High & Critical)
+    # ------------------------------------------------------------------
+    attention_df = filtered_risk[filtered_risk["risk_category"].isin(["Critical", "High"])].sort_values(
+        "risk_score", ascending=False
+    )
+    if not attention_df.empty:
+        st.warning(
+            f"🚨 **{len(attention_df):,} Consignment(s) Require Attention** "
+            "(Project-defined Risk Score >= 50: High or Critical tier)."
+        )
+        with st.expander("View Priority Attention Consignments & Contributing Factors", expanded=False):
+            st.dataframe(
+                attention_df[[
+                    "shipment_id", "commodity_name", "risk_score", "risk_category",
+                    "contributing_factors_summary", "estimated_remaining_shelf_life", "recommended_action"
+                ]].head(20).rename(columns={
+                    "shipment_id": "Shipment ID",
+                    "commodity_name": "Commodity",
+                    "risk_score": "Risk Score",
+                    "risk_category": "Risk Tier",
+                    "contributing_factors_summary": "Contributing Factors",
+                    "estimated_remaining_shelf_life": "Shelf Life (Days)",
+                    "recommended_action": "Recommended Action"
+                }),
+                use_container_width=True,
+                height=240
+            )
+
+    # ------------------------------------------------------------------
     # Spoilage Risk Registry Table (Full Specification Display)
     # ------------------------------------------------------------------
     st.markdown("---")
@@ -324,7 +353,7 @@ def render():
     # Remaining shelf life, Calculated risk score, Risk category, Recommended action
     table_cols = [
         "shipment_id", "commodity_name", "temperature_exposure",
-        "humidity_exposure", "vibration_exposure",
+        "humidity_exposure", "vibration_exposure", "contributing_factors_summary",
         "estimated_remaining_shelf_life", "risk_score",
         "risk_category", "recommended_action"
     ]
@@ -335,6 +364,7 @@ def render():
         "temperature_exposure": "Temperature Exposure",
         "humidity_exposure": "Humidity Exposure",
         "vibration_exposure": "Vibration Exposure",
+        "contributing_factors_summary": "Contributing Factors",
         "estimated_remaining_shelf_life": "Remaining Shelf Life (Days)",
         "risk_score": "Risk Score (0–100)",
         "risk_category": "Risk Category",

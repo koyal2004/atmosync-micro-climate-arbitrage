@@ -172,7 +172,8 @@ def render():
             "current_destination_name", "alternative_market_name",
             "quantity_kg", "source_market_price", "destination_market_price",
             "gross_advantage", "transportation_cost", "handling_cost",
-            "estimated_quality_loss_cost", "estimated_net_benefit", "recommendation_reason"
+            "estimated_quality_loss_cost", "estimated_net_benefit", "net_margin_pct",
+            "recommendation_reason"
         ]].copy()
 
         rec_display["quantity_kg"] = rec_display["quantity_kg"].apply(lambda q: f"{q:,.0f} kg")
@@ -183,6 +184,7 @@ def render():
         rec_display["handling_cost"] = rec_display["handling_cost"].apply(lambda x: format_currency(x))
         rec_display["estimated_quality_loss_cost"] = rec_display["estimated_quality_loss_cost"].apply(lambda x: format_currency(x))
         rec_display["estimated_net_benefit"] = rec_display["estimated_net_benefit"].apply(lambda x: format_currency(x))
+        rec_display["net_margin_pct"] = rec_display["net_margin_pct"].apply(lambda m: f"{m:+.2f}%")
 
         st.dataframe(
             rec_display.rename(columns={
@@ -199,6 +201,7 @@ def render():
                 "handling_cost": "Handling Cost",
                 "estimated_quality_loss_cost": "Quality Loss Cost",
                 "estimated_net_benefit": "Estimated Net Benefit",
+                "net_margin_pct": "Net Margin (%)",
                 "recommendation_reason": "Decision Rationale"
             }),
             use_container_width=True,

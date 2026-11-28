@@ -148,8 +148,23 @@ def calculate_shipment_risk(
         shelf_consumed = transit_days * (1.0 + (risk_score / 45.0))
         rem_shelf = round(max(0.2, shelf_base - shelf_consumed), 1)
 
-        # Recommended Action
+        # Recommended Action & Contributing Factors Summary
         recommended_action = get_recommended_action(category, temp_score, hum_score, vibe_score)
+        raw_sum = temp_score + hum_score + vibe_score
+        if raw_sum > 0:
+            t_pct = round((temp_score / raw_sum) * 100.0)
+            h_pct = round((hum_score / raw_sum) * 100.0)
+            v_pct = max(0, 100 - t_pct - h_pct)
+            if temp_score >= hum_score and temp_score >= vibe_score:
+                primary_factor = "Temperature"
+            elif hum_score >= vibe_score:
+                primary_factor = "Humidity"
+            else:
+                primary_factor = "Vibration"
+            factors_summary = f"Temp {t_pct}% | Hum {h_pct}% | Vibe {v_pct}% (Sens: {sens} {weight:.2f}x)"
+        else:
+            primary_factor = "Nominal"
+            factors_summary = f"Nominal envelope (Sens: {sens} {weight:.2f}x)"
 
         results.append({
             "shipment_id": s_id,
@@ -169,6 +184,8 @@ def calculate_shipment_risk(
             "temperature_exposure": f"{round(temp_score, 1)} pts ({round(avg_temp, 1)}°C)",
             "humidity_exposure": f"{round(hum_score, 1)} pts ({round(avg_hum, 1)}%)",
             "vibration_exposure": f"{round(vibe_score, 1)} pts ({round(avg_vibe, 2)}g)",
+            "primary_contributing_factor": primary_factor,
+            "contributing_factors_summary": factors_summary,
             "risk_score": risk_score,
             "risk_category": category,
             "recommended_action": recommended_action,

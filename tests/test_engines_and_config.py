@@ -119,8 +119,11 @@ def test_risk_engine_controlled_low_vs_critical(controlled_commodities):
 
     assert nom["risk_category"] == "Low"
     assert nom["risk_score"] < 25.0
+    assert nom["primary_contributing_factor"] == "Nominal"
     assert sev["risk_category"] in {"High", "Critical"}
     assert sev["risk_score"] >= 70.0
+    assert sev["primary_contributing_factor"] == "Temperature"
+    assert "Temp " in sev["contributing_factors_summary"]
     assert sev["estimated_quality_loss_pct"] > nom["estimated_quality_loss_pct"]
     assert nosns["risk_category"] == "Low"  # Falls back cleanly when no sensor data exists
 
@@ -177,7 +180,23 @@ def test_arbitrage_engine_empty_and_controlled_math(controlled_commodities):
         row["gross_advantage"] - row["transportation_cost"] - row["handling_cost"] - row["estimated_quality_loss_cost"], 2
     )
     assert row["estimated_net_benefit"] == expected_net
+    assert row["net_margin_pct"] == round((expected_net / (65.0 * 2000.0)) * 100.0, 2)
+    assert row["source_to_alt_spread"] == 35.0  # 65.0 - 30.0
     assert bool(row["is_profitable"]) is True
+
+    # Negative profit scenario when alt market price is lower than current destination
+    neg_prices = pd.DataFrame([
+        {"commodity_id": "COM-CRIT", "market_id": "MKT-SRC", "modal_price": 30.0},
+        {"commodity_id": "COM-CRIT", "market_id": "MKT-CUR", "modal_price": 60.0},
+        {"commodity_id": "COM-CRIT", "market_id": "MKT-ALT", "modal_price": 40.0},
+    ])
+    neg_arb = evaluate_arbitrage_opportunities(shipments, controlled_commodities, markets, neg_prices, risk_df)
+    assert len(neg_arb) == 1
+    assert neg_arb.iloc[0]["estimated_net_benefit"] < 0
+    assert neg_arb.iloc[0]["net_margin_pct"] < 0
+    assert bool(neg_arb.iloc[0]["is_profitable"]) is False
+    assert neg_arb.iloc[0]["recommendation_status"] == "Not Recommended"
+    assert generate_recommendation_matrix(neg_arb).empty
 
     rec_df = generate_recommendation_matrix(arb_df)
     assert len(rec_df) == 1

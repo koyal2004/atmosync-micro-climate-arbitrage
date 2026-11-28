@@ -115,9 +115,11 @@ def evaluate_arbitrage_opportunities(
             # 3. Quality Loss Cost (₹)
             quality_loss_cost = round(alt_p * qty * q_loss, 2)
 
-            # 4. Estimated Net Benefit (₹)
+            # 4. Estimated Net Benefit (₹) & Percentage Margin (%)
             # Net Benefit = Gross Advantage - Transport Cost - Handling Cost - Quality Loss Cost
             net_benefit = round(gross_advantage - addl_transport_cost - addl_handling_cost - quality_loss_cost, 2)
+            alt_gross_revenue = max(1.0, alt_p * qty)
+            net_margin_pct = round((net_benefit / alt_gross_revenue) * 100.0, 2)
 
             # Profitability and Tier Assignment
             is_profitable = bool(net_benefit > 0)
@@ -154,9 +156,11 @@ def evaluate_arbitrage_opportunities(
                 "transportation_cost": addl_transport_cost,
                 "handling_cost": addl_handling_cost,
                 "gross_price_advantage": gross_price_adv,
+                "source_to_alt_spread": round(alt_p - src_p, 2),
                 "gross_advantage": gross_advantage,
                 "gross_market_advantage": gross_advantage,
                 "estimated_net_benefit": net_benefit,
+                "net_margin_pct": net_margin_pct,
                 "is_profitable": is_profitable,
                 "profitability_label": "Profitable Opportunity" if is_profitable else "Unprofitable",
                 "recommendation_status": rec,
