@@ -117,7 +117,8 @@ The spoilage risk engine applies a multi-factor parametric heuristic across 15 c
 
 ```
 atmosync/
-├── .gitignore                          # Git ignore rules for virtual environments, caches, and DB locks
+├── .env.example                        # Safe template for optional local environment overrides
+├── .gitignore                          # Git ignore rules for .env, virtual environments, caches, and DB locks
 ├── README.md                           # Comprehensive architectural and operational documentation
 ├── requirements.txt                    # Pinned Python package dependencies
 ├── app.py                              # Main application entry point & Streamlit multipage orchestrator
@@ -162,6 +163,7 @@ atmosync/
 │   ├── test_data_validation.py         # Data quality, temporal ordering, and cross-table tests (5 tests)
 │   ├── test_advanced_analytics.py      # Performance metrics, spoilage breakdown, and arbitrage tests (5 tests)
 │   ├── test_exports.py                 # Filtered reports, PDF, Excel, and ZIP export tests (9 tests)
+│   ├── test_engines_and_config.py      # Controlled risk/arbitrage math & config security tests (5 tests)
 │   └── test_app_integration.py         # End-to-end Streamlit AppTest across all 8 modules (11 tests)
 └── utils/
     ├── __init__.py                     # Package init
@@ -175,15 +177,23 @@ atmosync/
 
 ## 💻 8. Installation & Execution Guide (Windows Local Setup)
 
-### Step 1: Open PowerShell and Navigate to the Repository
+### Prerequisites
+- **Operating System:** Windows 10 / 11 (PowerShell 5.1+ or PowerShell 7+)
+- **Python Version:** Python **3.11 – 3.14** (tested on Python 3.14.2)
+- **Git:** Git for Windows (`git --version`)
+- **Cloud / Paid Services:** None required (100% local SQLite + synthetic data execution)
+
+### Step 1: Clone or Navigate to the Repository
 ```powershell
 Set-Location "c:\Users\Admin\OneDrive\intern\atmosync"
-```
-
-### Step 2: Ensure Target Branch is Checked Out and Up to Date
-```powershell
 git checkout prudhvirajb
 git pull origin prudhvirajb
+```
+
+### Step 2: Create & Activate a Virtual Environment (Recommended)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 ```
 
 ### Step 3: Install Required Dependencies
@@ -191,35 +201,64 @@ git pull origin prudhvirajb
 pip install -r requirements.txt
 ```
 
-### Step 4: Execute the Streamlit Application
+### Step 4: Environment Configuration (Optional)
+AtmoSync runs out-of-the-box with safe defaults. To customize local paths or logging, copy `.env.example` to `.env` (never commit `.env`):
+```powershell
+Copy-Item .env.example .env
+```
+Supported optional variables:
+- `ATMOSYNC_APP_ENV` – Environment label (default: `academic-local`)
+- `ATMOSYNC_LOG_LEVEL` – Logging verbosity: `DEBUG`, `INFO`, `WARNING`, `ERROR` (default: `INFO`)
+- `ATMOSYNC_DB_PATH` – SQLite database path (default: `database/atmosync.db`)
+- `ATMOSYNC_DATA_DIR` – Data root directory (default: `data`)
+- `ATMOSYNC_RANDOM_SEED` – Deterministic generator seed (default: `42`)
+- `ATMOSYNC_DEFAULT_RECORDS` – Target synthetic records in `[5000, 10000]` (default: `10000`)
+
+### Step 5: Database Setup
+No manual SQL setup is required. On first launch, `app.py` automatically initializes `database/atmosync.db` with foreign-key constraints, WAL mode, performance indexes, and 10,000+ linked synthetic records. You can also inspect, sanitize, upload CSVs, or regenerate records anytime via **Module 8: Reports and Data Management**.
+
+### Step 6: Start the Streamlit Application
 ```powershell
 streamlit run app.py
 ```
-
-### Step 5: Access the Web Dashboard
-Open your web browser and navigate to:
+Open your browser and navigate to:
 ```
 http://localhost:8501
 ```
 
-*Note: On first run, the SQLite database (`database/atmosync.db`) automatically initializes and populates with linked records. To re-synthesize or customize dataset volume, navigate to **Module 8: Reports and Data Management**.*
+### Troubleshooting (Windows)
+- **PowerShell `Activate.ps1` execution policy blocked:** Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once in PowerShell, then activate `.venv` again.
+- **Port `8501` already in use:** Launch on an alternate port: `streamlit run app.py --server.port 8502`.
+- **SQLite file lock (`database is locked`):** Ensure only one Streamlit or test process is writing to `atmosync.db` at a time; WAL mode supports concurrent reads safely.
+- **Missing module errors:** Confirm your virtual environment is active (`Get-Command python`) and re-run `pip install -r requirements.txt`.
 
 ---
 
-## 🧪 9. Test Suite & Validation Results
+## 🧪 9. Automated Testing & Validation Commands
 
-The repository features an automated verification suite executed via `pytest`:
+All automated tests use isolated `tmp_path` SQLite databases and in-memory fixtures so actual project data in `database/atmosync.db` is never modified or damaged. No external live APIs are required.
 
+### Run the Complete Test Suite
 ```powershell
 pytest
 ```
 
-**Verification Results (59 Passing Automated Tests):**
+### Run Targeted Test Modules
+```powershell
+pytest tests/test_database.py tests/test_backend_reliability.py
+pytest tests/test_data_generator.py tests/test_data_validation.py
+pytest tests/test_engines_and_config.py tests/test_advanced_analytics.py
+pytest tests/test_exports.py
+pytest tests/test_app_integration.py
+```
+
+**Verification Results (64 Passing Automated Tests):**
 - **Database Architecture Tests (`tests/test_database.py`):** 11 tests verifying schema creation, foreign key constraints, table queries, and transaction rollbacks.
 - **Backend Reliability & CSV Import Tests (`tests/test_backend_reliability.py`):** 5 tests verifying table caching/invalidation, schema-preserving replace, duplicate-safe upserts, and malformed CSV validation.
 - **Data Generator Tests (`tests/test_data_generator.py`):** 13 tests validating deterministic generation, non-null primary keys, commodity price constraints ($P_{\min} \le P_{\text{modal}} \le P_{\max}$), and container-telemetry links.
 - **Data Validation Tests (`tests/test_data_validation.py`):** 5 tests verifying null imputation, duplicate key removal, temporal date consistency (`departure <= arrival`), numeric bounds, and cross-table relationships.
-- **Advanced Analytics Tests (`tests/test_advanced_analytics.py`):** 5 tests verifying logistics performance rates, spoilage stress factor breakdowns, weather-shipment correlation, and non-overlapping arbitrage net benefit calculations.
+- **Controlled Risk, Arbitrage & Config Tests (`tests/test_engines_and_config.py`):** 5 tests verifying controlled spoilage risk tiers, empty dataset handling, non-overlapping arbitrage math, `.env` loading, and error sanitization.
+- **Advanced Analytics Tests (`tests/test_advanced_analytics.py`):** 5 tests verifying logistics performance rates, spoilage stress factor breakdowns, weather-shipment correlation, and arbitrage math integrity.
 - **Report Generation & Export Pipelines (`tests/test_exports.py`):** 9 tests verifying all 5 filtered report types, empty filter states, ZIP archive creation, OpenPyXL workbooks with metadata, and ReportLab PDF compilation.
 - **Streamlit App Integration (`tests/test_app_integration.py`):** 11 end-to-end `AppTest` checks verifying `app.py`, all 8 page modules, and interactive filter updates render with zero runtime exceptions.
 - **Static Syntax & AST Parsing:** Automated AST traversal confirming 100% syntax compliance across all Python modules with zero import warnings.
