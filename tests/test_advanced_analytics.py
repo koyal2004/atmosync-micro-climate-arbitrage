@@ -11,6 +11,8 @@ from modules.analytics import (
     compute_shipment_performance_analytics,
     compute_spoilage_factor_breakdown,
     compute_weather_shipment_relationship,
+    compute_executive_dashboard_summary,
+    compute_period_comparison,
     generate_automated_insights
 )
 from modules.risk_engine import calculate_shipment_risk
@@ -96,3 +98,33 @@ def test_automated_insights_generation(core_data):
         assert "type" in ins
         assert "text" in ins
         assert len(ins["text"]) > 10
+
+
+def test_executive_dashboard_summary_and_period_comparison(core_data):
+    ships = core_data["shipments"]
+    prices = core_data["prices"]
+    sensors = core_data["sensors"]
+    comms = core_data["commodities"]
+    risk_df = calculate_shipment_risk(ships, comms, sensors)
+    arb_df = load_table("arbitrage_opportunities")
+
+    kpis = compute_executive_dashboard_summary(ships, prices, sensors, arb_df, risk_df, comms)
+    assert kpis["total_ships"] == len(ships)
+    assert kpis["avg_commodity_price"] == round(float(prices["modal_price"].mean()), 2)
+    assert kpis["avg_spoilage_risk"] == round(float(risk_df["risk_score"].mean()), 1)
+    assert kpis["total_sensor_readings"] == len(sensors)
+
+    # Empty dataset handling
+    empty_kpis = compute_executive_dashboard_summary(
+        pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), comms
+    )
+    assert empty_kpis["total_ships"] == 0
+    assert empty_kpis["active_ships"] == 0
+    assert empty_kpis["avg_spoilage_risk"] == 0.0
+    assert empty_kpis["potential_arb_count"] == 0
+
+    # Time-based period comparison
+    comp = compute_period_comparison(ships, sensors)
+    assert comp["has_comparison"] is True
+    assert comp["early_ships"] + comp["recent_ships"] == len(ships)
+    assert compute_period_comparison(pd.DataFrame(), pd.DataFrame())["has_comparison"] is False

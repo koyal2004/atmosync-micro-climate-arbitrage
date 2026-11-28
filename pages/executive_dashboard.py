@@ -16,6 +16,11 @@ from utils.charts import (
     create_dual_axis_chart, create_state_market_map
 )
 from modules.risk_engine import calculate_shipment_risk, get_risk_summary
+from modules.analytics import (
+    compute_executive_dashboard_summary,
+    compute_shipment_performance_analytics,
+    compute_period_comparison,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -138,59 +143,55 @@ def render():
             | filtered_ships["destination_market_id"].isin(valid_mkt_ids)
         ]
 
+    # Filter related prices, sensors, and arbitrage consistently with active filters
+    filtered_prices = prices_df.copy()
+    if not filtered_prices.empty:
+        if selected_cat != "All":
+            valid_cat_comms = commodities_df[commodities_df["category"] == selected_cat]["commodity_id"].tolist()
+            filtered_prices = filtered_prices[filtered_prices["commodity_id"].isin(valid_cat_comms)]
+        if selected_state != "All":
+            valid_state_mkts = markets_df[markets_df["state"] == selected_state]["market_id"].tolist()
+            filtered_prices = filtered_prices[filtered_prices["market_id"].isin(valid_state_mkts)]
+        if selected_market != "All":
+            valid_mkt_ids = markets_df[markets_df["market_name"] == selected_market]["market_id"].tolist()
+            filtered_prices = filtered_prices[filtered_prices["market_id"].isin(valid_mkt_ids)]
+
+    filtered_sensors = (
+        sensor_df[sensor_df["shipment_id"].isin(filtered_ships["shipment_id"])].copy()
+        if not sensor_df.empty and not filtered_ships.empty
+        else pd.DataFrame()
+    )
+
+    filtered_arb = (
+        arb_df[arb_df["shipment_id"].isin(filtered_ships["shipment_id"])].copy()
+        if not arb_df.empty and not filtered_ships.empty
+        else pd.DataFrame()
+    )
+
+    risk_df = calculate_shipment_risk(filtered_ships, commodities_df, filtered_sensors) if not filtered_ships.empty else pd.DataFrame()
+
     # ------------------------------------------------------------------
     # Compute KPIs dynamically from filtered data
     # ------------------------------------------------------------------
-    total_ships = len(filtered_ships)
-    active_ships = int(
-        filtered_ships["shipment_status"].isin(["In Transit", "Delayed", "At Risk"]).sum()
+    kpis = compute_executive_dashboard_summary(
+        filtered_ships, filtered_prices, filtered_sensors, filtered_arb, risk_df, commodities_df
     )
-    total_comms = commodities_df["commodity_id"].nunique()
-
-    # Average commodity price from prices table
-    avg_commodity_price = float(prices_df["modal_price"].mean()) if not prices_df.empty else 0.0
-
-    # High-risk shipments (At Risk status)
-    high_risk_ships = int((filtered_ships["shipment_status"] == "At Risk").sum())
-
-    # Total sensor readings
-    total_sensor_readings = len(sensor_df)
-
-    # Filtered sensor readings
-    if not sensor_df.empty:
-        filtered_sensors = sensor_df[sensor_df["shipment_id"].isin(filtered_ships["shipment_id"])]
-        if filtered_sensors.empty:
-            filtered_sensors = sensor_df
-        avg_temp = float(filtered_sensors["temperature"].mean())
-        avg_hum = float(filtered_sensors["humidity"].mean())
-    else:
-        avg_temp, avg_hum = 0.0, 0.0
-        filtered_sensors = pd.DataFrame()
-
-    # Arbitrage count
-    total_opps = (
-        len(
-            arb_df[
-                arb_df["recommendation_status"].isin(["High Opportunity", "Moderate Opportunity"])
-            ]
-        )
-        if not arb_df.empty
-        else 0
-    )
+    perf_summary = compute_shipment_performance_analytics(filtered_ships)
+    period_comp = compute_period_comparison(filtered_ships, filtered_sensors)
 
     # ------------------------------------------------------------------
-    # KPI Cards – 6 Required + 2 Supplementary
+    # KPI Cards – 8 Dynamic KPIs in 4x2 Grid
     # ------------------------------------------------------------------
     st.markdown("#### 📌 Key Performance Indicators")
-    st.caption("⚠️ All metrics below are computed dynamically from synthetic demonstration data.")
+    st.caption("⚠️ All metrics below are computed dynamically from filtered synthetic demonstration data.")
 
-    k1, k2, k3 = st.columns(3)
+    k1, k2, k3, k4 = st.columns(4)
     with k1:
         st.markdown(
             render_kpi_card(
                 "Total Shipments",
-                f"{total_ships:,}",
-                "Active & Historical (filtered)",
+                f"{kpis['total_ships']:,}",
+                f"{perf_summary['total_tonnage_mt']:,.1f} MT cargo (filtered)",
                 icon="📦",
             ),
             unsafe_allow_html=True,
@@ -199,9 +200,9 @@ def render():
         st.markdown(
             render_kpi_card(
                 "Active Shipments",
-                f"{active_ships:,}",
+                f"{kpis['active_ships']:,}",
                 "In Transit, Delayed, At Risk",
-                delta=f"{(active_ships / max(1, total_ships)) * 100:.1f}% of fleet",
+                delta=f"{kpis['active_pct']:.1f}% of filtered fleet",
                 delta_color="positive",
                 icon="🚚",
             ),
@@ -210,46 +211,80 @@ def render():
     with k3:
         st.markdown(
             render_kpi_card(
-                "Total Commodities",
-                f"{total_comms:,}",
-                "Unique commodity variants tracked",
-                icon="🌾",
+                "Avg Spoilage Risk",
+                f"{kpis['avg_spoilage_risk']:.1f} / 100",
+                "Project-defined heuristic score",
+                delta="Elevated Stress" if kpis["avg_spoilage_risk"] >= 50 else "Nominal Range",
+                delta_color="negative" if kpis["avg_spoilage_risk"] >= 50 else "positive",
+                icon="🧪",
+            ),
+            unsafe_allow_html=True,
+        )
+    with k4:
+        st.markdown(
+            render_kpi_card(
+                "Potential Arbitrage",
+                f"{kpis['potential_arb_count']:,}",
+                "Simulated profitable routes",
+                delta=f"Peak: {format_currency(kpis['peak_arb_benefit'])}" if kpis["peak_arb_benefit"] > 0 else "No positive leads",
+                delta_color="positive" if kpis["potential_arb_count"] > 0 else "normal",
+                icon="💡",
             ),
             unsafe_allow_html=True,
         )
 
-    k4, k5, k6 = st.columns(3)
-    with k4:
-        st.markdown(
-            render_kpi_card(
-                "Avg Commodity Price",
-                f"₹{avg_commodity_price:.2f}/kg",
-                "Average modal price across all markets",
-                icon="💰",
-            ),
-            unsafe_allow_html=True,
-        )
+    k5, k6, k7, k8 = st.columns(4)
     with k5:
         st.markdown(
             render_kpi_card(
-                "High-Risk Shipments",
-                f"{high_risk_ships:,}",
-                "Flagged for thermal stress or delays",
-                delta=f"{high_risk_ships} critical consignments",
-                delta_color="negative" if high_risk_ships > 0 else "positive",
-                icon="⚠️",
+                "Avg Commodity Price",
+                f"₹{kpis['avg_commodity_price']:.2f}/kg",
+                "Weighted modal rate (filtered)",
+                icon="💰",
             ),
             unsafe_allow_html=True,
         )
     with k6:
         st.markdown(
             render_kpi_card(
-                "Total Sensor Readings",
-                f"{total_sensor_readings:,}",
-                "IoT telemetry records (simulated)",
+                "High-Risk Shipments",
+                f"{kpis['high_risk_ships']:,}",
+                "At Risk / High-Critical tier",
+                delta=f"{kpis['high_risk_ships']} require attention",
+                delta_color="negative" if kpis["high_risk_ships"] > 0 else "positive",
+                icon="⚠️",
+            ),
+            unsafe_allow_html=True,
+        )
+    with k7:
+        st.markdown(
+            render_kpi_card(
+                "Total Commodities",
+                f"{kpis['total_comms']:,}",
+                "Unique varieties in scope",
+                icon="🌾",
+            ),
+            unsafe_allow_html=True,
+        )
+    with k8:
+        st.markdown(
+            render_kpi_card(
+                "IoT Sensor Readings",
+                f"{kpis['total_sensor_readings']:,}",
+                f"Avg {kpis['avg_temp']:.1f}°C | {kpis['avg_hum']:.1f}% RH",
                 icon="📡",
             ),
             unsafe_allow_html=True,
+        )
+
+    with st.expander("ℹ️ KPI Definitions & Calculation Guide (Synthetic Simulation)"):
+        st.markdown(
+            """
+            - **Total & Active Shipments:** Count of filtered consignments and active highway runs (*In Transit*, *Delayed*, *At Risk*).
+            - **Avg Spoilage Risk (0–100):** Project-defined heuristic score combining thermal excursion, humidity stress, vibration shock, and commodity sensitivity (not a scientifically validated biochemical model).
+            - **Potential Arbitrage:** Simulated rerouting scenarios yielding positive estimated net benefit after deducting detour freight, handling, and quality-loss costs.
+            - **Avg Commodity Price:** Mean modal wholesale rate (`₹/kg`) across the selected market/category scope.
+            """
         )
 
     st.markdown("<br>", unsafe_allow_html=True)
@@ -259,10 +294,65 @@ def render():
     # ------------------------------------------------------------------
     if filtered_ships.empty:
         st.warning(
-            "No shipments match the current filter combination. "
-            "Adjust the filters above to see data."
+            "⚠️ No shipments match the current filter combination. "
+            "Adjust the sidebar filters (Date Range, State, Category, Market, or Status) to view dashboard analytics."
         )
         return
+
+    # ------------------------------------------------------------------
+    # Shipment Performance Summary & Time-Based Period Comparison
+    # ------------------------------------------------------------------
+    st.subheader("📈 Fleet Performance & Time-Based Period Comparison")
+    perf_c1, perf_c2, perf_c3, perf_c4 = st.columns(4)
+    with perf_c1:
+        st.metric("Delivered Completion Rate", f"{perf_summary['on_time_rate_pct']}%", f"Avg Distance: {perf_summary['avg_transit_distance_km']} km")
+    with perf_c2:
+        st.metric("Delay Incidence Rate", f"{perf_summary['delay_rate_pct']}%", f"Cost: ₹{perf_summary['avg_cost_per_ton_km']}/ton-km")
+    with perf_c3:
+        if period_comp["has_comparison"]:
+            st.metric(
+                f"Recent vs. Earlier Shipments",
+                f"{period_comp['recent_ships']:,} vs {period_comp['early_ships']:,}",
+                f"{period_comp['ship_delta_pct']:+.1f}% since {period_comp['midpoint_date']}"
+            )
+        else:
+            st.metric("Period Comparison", "Single Window", "Expand date range to compare")
+    with perf_c4:
+        if period_comp["has_comparison"]:
+            temp_diff = round(period_comp["recent_avg_temp"] - period_comp["early_avg_temp"], 1)
+            st.metric(
+                "Thermal Shift (Recent vs Early)",
+                f"{period_comp['recent_avg_temp']} °C",
+                f"{temp_diff:+.1f} °C vs {period_comp['early_avg_temp']} °C",
+                delta_color="inverse" if temp_diff > 0.5 else "normal"
+            )
+        else:
+            st.metric("Avg Reefer Temp", f"{kpis['avg_temp']} °C", f"{kpis['avg_hum']}% RH")
+
+    # High-Risk Shipments Alert Table
+    if not risk_df.empty:
+        urgent_ships = risk_df[risk_df["risk_category"].isin(["Critical", "High"])].sort_values("risk_score", ascending=False)
+        if not urgent_ships.empty:
+            with st.expander(f"🚨 High-Risk Shipments Requiring Attention ({len(urgent_ships):,} consignments)", expanded=False):
+                st.caption("Consignments scoring >= 50 on the project-defined spoilage risk scale.")
+                st.dataframe(
+                    urgent_ships[[
+                        "shipment_id", "commodity_name", "shipment_status",
+                        "average_temperature", "average_humidity", "risk_score",
+                        "risk_category", "recommended_action"
+                    ]].head(15).rename(columns={
+                        "shipment_id": "Shipment ID",
+                        "commodity_name": "Commodity",
+                        "shipment_status": "Status",
+                        "average_temperature": "Avg Temp (°C)",
+                        "average_humidity": "Avg Humidity (%)",
+                        "risk_score": "Risk Score",
+                        "risk_category": "Risk Tier",
+                        "recommended_action": "Recommended Action"
+                    }),
+                    use_container_width=True,
+                    height=220,
+                )
 
     # ------------------------------------------------------------------
     # Row 1: Shipment Status Distribution & Commodity Price Comparison
@@ -287,8 +377,8 @@ def render():
         st.plotly_chart(fig_donut, use_container_width=True)
 
     with r1_col2:
-        # Commodity Price Comparison – avg modal price by commodity category
-        comm_price_merge = prices_df.merge(
+        # Commodity Price Comparison – avg modal price by commodity category (filtered)
+        comm_price_merge = filtered_prices.merge(
             commodities_df[["commodity_id", "category"]], on="commodity_id", how="left"
         )
         if not comm_price_merge.empty:
@@ -307,7 +397,7 @@ def render():
             )
             st.plotly_chart(fig_price_comp, use_container_width=True)
         else:
-            st.info("No price data available.")
+            st.info("No price data matches the current filters.")
 
     # ------------------------------------------------------------------
     # Row 2: Temperature & Humidity Trends + Spoilage Risk Distribution
@@ -316,8 +406,8 @@ def render():
     r2_col1, r2_col2 = st.columns([1, 1])
 
     with r2_col1:
-        if not sensor_df.empty:
-            sensor_daily = sensor_df.copy()
+        if not filtered_sensors.empty:
+            sensor_daily = filtered_sensors.copy()
             sensor_daily["date"] = pd.to_datetime(sensor_daily["timestamp"]).dt.strftime(
                 "%Y-%m-%d"
             )
@@ -335,14 +425,13 @@ def render():
                 "humidity",
                 "Avg Temp (°C)",
                 "Avg Humidity (%)",
-                "3. Temperature & Humidity Trends (Last 30 Days)",
+                "3. Temperature & Humidity Trends (Filtered Scope)",
             )
             st.plotly_chart(fig_dual, use_container_width=True)
         else:
-            st.info("No sensor data available for telemetry trends.")
+            st.info("No sensor telemetry matches the current filters.")
 
     with r2_col2:
-        risk_df = calculate_shipment_risk(filtered_ships, commodities_df, sensor_df)
         if not risk_df.empty:
             risk_color_map = {
                 "Low": COLORS["success"],
@@ -353,7 +442,7 @@ def render():
             fig_risk_donut = create_donut_chart(
                 risk_df,
                 "risk_category",
-                title="4. Spoilage Risk Distribution",
+                title="4. Spoilage Risk Distribution (Project-Defined Tiers)",
                 color_map=risk_color_map,
             )
             st.plotly_chart(fig_risk_donut, use_container_width=True)
@@ -367,9 +456,9 @@ def render():
     r3_col1, r3_col2 = st.columns([1, 1])
 
     with r3_col1:
-        # Market-wise average price analytics
-        if not prices_df.empty:
-            top_mkt_prices = prices_df.groupby("market_id")["modal_price"].mean().reset_index()
+        # Market-wise average price analytics (filtered)
+        if not filtered_prices.empty:
+            top_mkt_prices = filtered_prices.groupby("market_id")["modal_price"].mean().reset_index()
             top_mkt_prices = top_mkt_prices.merge(
                 markets_df[["market_id", "market_name", "state"]], on="market_id", how="left"
             )
@@ -383,7 +472,7 @@ def render():
             )
             st.plotly_chart(fig_mkt_p, use_container_width=True)
         else:
-            st.info("No market price data available.")
+            st.info("No market price data matches the current filters.")
 
     with r3_col2:
         # State-wise shipment visualization using coordinates
@@ -394,24 +483,28 @@ def render():
             st.info("No geographic market data available for map visualization.")
 
     # ------------------------------------------------------------------
-    # Row 4: Commodity Volume Distribution & Arbitrage Opportunities
+    # Row 4: Commodity-Wise Performance & Arbitrage Opportunities
     # ------------------------------------------------------------------
-    st.subheader("💡 Commodity Insights & Arbitrage Intelligence")
+    st.subheader("💡 Commodity-Wise Performance & Arbitrage Intelligence")
     r4_col1, r4_col2 = st.columns([1, 1])
 
     with r4_col1:
-        # Commodity category shipment volume
-        merged_ships = filtered_ships.merge(
-            commodities_df[["commodity_id", "category"]], on="commodity_id", how="left"
-        )
-        if not merged_ships.empty:
-            comm_dist = merged_ships.groupby("category")["quantity_kg"].sum().reset_index()
-            comm_dist["quantity_MT"] = comm_dist["quantity_kg"] / 1000.0
+        # Commodity-wise shipped tonnage & avg spoilage risk comparison
+        if not risk_df.empty:
+            comm_perf = (
+                risk_df.groupby("commodity_name")
+                .agg({"quantity_kg": "sum", "risk_score": "mean"})
+                .reset_index()
+                .sort_values("quantity_kg", ascending=False)
+                .head(10)
+            )
+            comm_perf["quantity_MT"] = (comm_perf["quantity_kg"] / 1000.0).round(1)
+            comm_perf["risk_score"] = comm_perf["risk_score"].round(1)
             fig_comm_bar = create_bar_chart(
-                comm_dist,
-                "category",
+                comm_perf,
+                "commodity_name",
                 "quantity_MT",
-                title="7. Commodity Category Volume (Metric Tonnes)",
+                title="7. Top Commodities by Shipped Volume (Metric Tonnes)",
                 orientation="v",
             )
             st.plotly_chart(fig_comm_bar, use_container_width=True)
@@ -419,19 +512,19 @@ def render():
             st.info("No commodity volume data for current filters.")
 
     with r4_col2:
-        # Arbitrage net benefit analysis
-        if not arb_df.empty:
-            top_arb_ships = arb_df.sort_values("estimated_net_benefit", ascending=False).head(10)
+        # Arbitrage net benefit analysis (filtered)
+        if not filtered_arb.empty:
+            top_arb_ships = filtered_arb.sort_values("estimated_net_benefit", ascending=False).head(10)
             fig_arb_bar = create_bar_chart(
                 top_arb_ships,
                 "shipment_id",
                 "estimated_net_benefit",
                 color_col="recommendation_status",
-                title="8. Top Arbitrage Opportunities by Net Gain (₹)",
+                title="8. Top Simulated Arbitrage Opportunities by Net Gain (₹)",
             )
             st.plotly_chart(fig_arb_bar, use_container_width=True)
         else:
-            st.info("No arbitrage data available.")
+            st.info("No arbitrage opportunities match the current shipment filters.")
 
     # ------------------------------------------------------------------
     # Footer
