@@ -197,7 +197,7 @@ def render():
             top_comm_avg, "commodity_name", "modal_price",
             title="1. Commodity-Wise Average Modal Price (₹/kg)"
         )
-        st.plotly_chart(fig_comm_avg, use_container_width=True)
+        st.plotly_chart(fig_comm_avg, width="stretch")
 
     with c2:
         price_timeline = (
@@ -224,7 +224,7 @@ def render():
             yaxis_title="Price (₹/kg)",
             **THEME_LAYOUT
         )
-        st.plotly_chart(fig_trend, use_container_width=True)
+        st.plotly_chart(fig_trend, width="stretch")
 
     # ------------------------------------------------------------------
     # Row 2: Monthly Price Trends & Market-wise Price Comparison
@@ -255,7 +255,7 @@ def render():
             yaxis_title="Price (₹/kg)",
             **THEME_LAYOUT
         )
-        st.plotly_chart(fig_monthly, use_container_width=True)
+        st.plotly_chart(fig_monthly, width="stretch")
 
     with c4:
         top_m = (
@@ -269,7 +269,7 @@ def render():
             top_m, "market_name", "modal_price",
             title="4. Market-Wise Modal Price Comparison (Top 10 Mandis)"
         )
-        st.plotly_chart(fig_mkt_comp, use_container_width=True)
+        st.plotly_chart(fig_mkt_comp, width="stretch")
 
     # ------------------------------------------------------------------
     # Row 3: Minimum, Maximum, and Modal Price Analysis & Arrival Quantity
@@ -302,7 +302,7 @@ def render():
             yaxis_title="Price (₹/kg)",
             **THEME_LAYOUT
         )
-        st.plotly_chart(fig_mmm, use_container_width=True)
+        st.plotly_chart(fig_mmm, width="stretch")
 
     with c6:
         arrivals_by_comm = (
@@ -317,7 +317,7 @@ def render():
             arrivals_by_comm, "commodity_name", "arrivals_MT",
             title="6. Commodity Arrival Quantity Analysis (Metric Tonnes)"
         )
-        st.plotly_chart(fig_arr, use_container_width=True)
+        st.plotly_chart(fig_arr, width="stretch")
 
     # ------------------------------------------------------------------
     # Row 4: Supply vs Demand Comparison & Price Distribution
@@ -346,7 +346,7 @@ def render():
             yaxis_title="Index Level",
             **THEME_LAYOUT
         )
-        st.plotly_chart(fig_sd, use_container_width=True)
+        st.plotly_chart(fig_sd, width="stretch")
 
     with c8:
         fig_dist = px.histogram(
@@ -355,7 +355,7 @@ def render():
             color_discrete_sequence=[COLORS["primary"]]
         )
         fig_dist.update_layout(**THEME_LAYOUT)
-        st.plotly_chart(fig_dist, use_container_width=True)
+        st.plotly_chart(fig_dist, width="stretch")
 
     # ------------------------------------------------------------------
     # Row 5: AI Price Forecast Projections
@@ -389,7 +389,7 @@ def render():
         yaxis_title="Modal Price (₹/kg)",
         **THEME_LAYOUT
     )
-    st.plotly_chart(fig_fc, use_container_width=True)
+    st.plotly_chart(fig_fc, width="stretch")
 
     # ------------------------------------------------------------------
     # Data Table Manifest
@@ -413,7 +413,7 @@ def render():
                 "demand_index": "Demand Index",
                 "supply_index": "Supply Index"
             }),
-            use_container_width=True
+            width="stretch"
         )
 
 

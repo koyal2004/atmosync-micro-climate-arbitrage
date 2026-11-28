@@ -180,7 +180,7 @@ with st.sidebar:
     logo_path = ASSETS_DIR / "logo.png"
     if logo_path.exists():
         try:
-            st.image(str(logo_path), use_container_width=True)
+            st.image(str(logo_path), width="stretch")
         except Exception:
             st.markdown(f"## **{APP_NAME}**")
     else:

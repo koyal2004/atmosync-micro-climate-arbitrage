@@ -160,7 +160,7 @@ def render():
     with qc5:
         st.markdown(render_kpi_card("Date & Range Audits", f"{val_report['date_violations'] + val_report['range_violations']}", "Temporal & numeric bounds", delta="Zero Inversions" if (val_report['date_violations'] + val_report['range_violations']) == 0 else "Violations Flagged", delta_color="positive" if (val_report['date_violations'] + val_report['range_violations']) == 0 else "negative", icon="⏱️"), unsafe_allow_html=True)
 
-    st.dataframe(quality_df, use_container_width=True)
+    st.dataframe(quality_df, width="stretch")
 
     btn_c1, btn_c2 = st.columns([1.5, 2.5])
     with btn_c1:
@@ -210,7 +210,7 @@ def render():
                     f"✅ CSV validation passed: {len(clean_preview):,} valid record(s) ready for import "
                     f"(from {validation_res['summary']['raw_rows']:,} raw rows)."
                 )
-                st.dataframe(clean_preview.head(10), use_container_width=True)
+                st.dataframe(clean_preview.head(10), width="stretch")
                 if st.button("💾 Confirm Safe Import to SQLite", key="btn_confirm_csv_import", type="primary"):
                     imp_res = safe_import_dataframe(clean_preview, target_tbl, mode=import_mode)
                     if imp_res["status"] == "success":
@@ -256,7 +256,7 @@ def render():
             preview_df = target_df
 
         st.caption(f"Showing {min(len(preview_df), row_limit):,} of {len(preview_df):,} matched rows (Total table rows: {len(target_df):,}).")
-        st.dataframe(preview_df.head(row_limit), use_container_width=True, height=280)
+        st.dataframe(preview_df.head(row_limit), width="stretch", height=280)
 
         # Download Filtered View Button
         filtered_csv_bytes = preview_df.to_csv(index=False).encode("utf-8")
@@ -337,7 +337,7 @@ def render():
             with sm_cols[idx]:
                 st.metric(m_label, f"{m_val:,}" if isinstance(m_val, (int, float)) else str(m_val))
 
-        st.dataframe(rep_df.head(100), use_container_width=True, height=240)
+        st.dataframe(rep_df.head(100), width="stretch", height=240)
         st.caption(f"Report Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Scope: {rep_scope} | {PERSISTENT_DISCLAIMER}")
 
         slug = selected_rep_type.lower().replace(" ", "_")
@@ -350,7 +350,7 @@ def render():
                 data=rep_csv,
                 file_name=f"AtmoSync_{slug}_{date_stamp}.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
                 key=f"dl_rep_csv_{slug}"
             )
         with dl_c2:
@@ -360,7 +360,7 @@ def render():
                 data=rep_xlsx,
                 file_name=f"AtmoSync_{slug}_{date_stamp}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
+                width="stretch",
                 key=f"dl_rep_xlsx_{slug}"
             )
 
@@ -376,7 +376,7 @@ def render():
             "telemetry statistics, spoilage assessments, and arbitrage rankings."
         )
 
-        if st.button("Generate Executive PDF Report", type="primary", use_container_width=True, key="btn_gen_pdf"):
+        if st.button("Generate Executive PDF Report", type="primary", width="stretch", key="btn_gen_pdf"):
             with st.spinner("Compiling ReportLab PDF dossier..."):
                 try:
                     # Compute live metrics for report
@@ -401,7 +401,7 @@ def render():
                         data=pdf_data,
                         file_name=f"AtmoSync_Executive_Report_{datetime.now().strftime('%Y%m%d_%H%M')}.pdf",
                         mime="application/pdf",
-                        use_container_width=True,
+                        width="stretch",
                         key="btn_download_pdf_file"
                     )
                     st.success("Executive PDF report generated successfully!")
@@ -418,7 +418,7 @@ def render():
                 data=zip_bytes,
                 file_name=f"AtmoSync_Full_Datasets_{datetime.now().strftime('%Y%m%d')}.zip",
                 mime="application/zip",
-                use_container_width=True,
+                width="stretch",
                 key="dl_zip_all"
             )
         except Exception as e:
@@ -431,7 +431,7 @@ def render():
                 data=excel_bytes,
                 file_name=f"AtmoSync_Worksheet_{datetime.now().strftime('%Y%m%d')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
+                width="stretch",
                 key="dl_excel_all"
             )
         except Exception as e:
@@ -451,10 +451,10 @@ def render():
                     file_name=f"atmosync_{name}.csv",
                     mime="text/csv",
                     key=f"dl_tbl_{name}",
-                    use_container_width=True
+                    width="stretch"
                 )
             else:
-                st.button(f"Table '{name}' is Empty", disabled=True, use_container_width=True, key=f"dl_empty_{name}")
+                st.button(f"Table '{name}' is Empty", disabled=True, width="stretch", key=f"dl_empty_{name}")
 
         quality_csv = quality_df.to_csv(index=False).encode("utf-8")
         st.download_button(
@@ -463,7 +463,7 @@ def render():
             file_name="atmosync_data_quality_audit.csv",
             mime="text/csv",
             key="dl_quality_csv",
-            use_container_width=True
+            width="stretch"
         )
 
     st.markdown("---")

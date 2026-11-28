@@ -191,7 +191,7 @@ def render():
             title="1. Spoilage Risk Category Distribution (Project-Defined)",
             color_map=risk_color_map
         )
-        st.plotly_chart(fig_donut, use_container_width=True)
+        st.plotly_chart(fig_donut, width="stretch")
 
     with r1_c2:
         top_ranked = filtered_risk.sort_values("risk_score", ascending=False).head(12)
@@ -200,7 +200,7 @@ def render():
             color_col="risk_category", color_map=risk_color_map,
             title="2. Top 12 Consignments Ranked by Risk Score"
         )
-        st.plotly_chart(fig_rank, use_container_width=True)
+        st.plotly_chart(fig_rank, width="stretch")
 
     # Row 2: Exposure Histograms (Temperature, Humidity, Vibration)
     r2_c1, r2_c2, r2_c3 = st.columns(3)
@@ -211,7 +211,7 @@ def render():
             color_discrete_sequence=[COLORS["critical"]]
         )
         fig_t_exp.update_layout(**THEME_LAYOUT)
-        st.plotly_chart(fig_t_exp, use_container_width=True)
+        st.plotly_chart(fig_t_exp, width="stretch")
 
     with r2_c2:
         fig_h_exp = px.histogram(
@@ -220,7 +220,7 @@ def render():
             color_discrete_sequence=[COLORS["secondary"]]
         )
         fig_h_exp.update_layout(**THEME_LAYOUT)
-        st.plotly_chart(fig_h_exp, use_container_width=True)
+        st.plotly_chart(fig_h_exp, width="stretch")
 
     with r2_c3:
         fig_v_exp = px.histogram(
@@ -229,7 +229,7 @@ def render():
             color_discrete_sequence=[COLORS["info"]]
         )
         fig_v_exp.update_layout(**THEME_LAYOUT)
-        st.plotly_chart(fig_v_exp, use_container_width=True)
+        st.plotly_chart(fig_v_exp, width="stretch")
 
     # Row 3: Commodity Vulnerability & Remaining Shelf Life Box Plot
     r3_c1, r3_c2 = st.columns(2)
@@ -245,7 +245,7 @@ def render():
             comm_risk, "commodity_name", "risk_score",
             title="6. Top Commodities by Average Risk Score"
         )
-        st.plotly_chart(fig_comm_r, use_container_width=True)
+        st.plotly_chart(fig_comm_r, width="stretch")
 
     with r3_c2:
         fig_shelf = px.box(
@@ -255,7 +255,7 @@ def render():
             title="7. Remaining Shelf Life (Days) across Risk Tiers"
         )
         fig_shelf.update_layout(**THEME_LAYOUT)
-        st.plotly_chart(fig_shelf, use_container_width=True)
+        st.plotly_chart(fig_shelf, width="stretch")
 
     # ------------------------------------------------------------------
     # Contributing Stressor Decomposition & Primary Driver Analysis
@@ -295,7 +295,7 @@ def render():
         yaxis_title="Cumulative Score Points",
         **THEME_LAYOUT
     )
-    st.plotly_chart(fig_stress_comp, use_container_width=True)
+    st.plotly_chart(fig_stress_comp, width="stretch")
 
     # ------------------------------------------------------------------
     # Shipments Requiring Immediate Attention (High & Critical)
@@ -322,7 +322,7 @@ def render():
                     "estimated_remaining_shelf_life": "Shelf Life (Days)",
                     "recommended_action": "Recommended Action"
                 }),
-                use_container_width=True,
+                width="stretch",
                 height=240
             )
 
@@ -373,7 +373,7 @@ def render():
 
     st.dataframe(
         display_table[table_cols].rename(columns=renamed_cols),
-        use_container_width=True,
+        width="stretch",
         height=380
     )
 

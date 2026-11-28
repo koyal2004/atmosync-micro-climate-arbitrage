@@ -165,11 +165,11 @@ def render():
     sample_series = filtered_sensor.sort_values("timestamp").head(150)
     with r1_c1:
         fig_t = create_line_chart(sample_series, "timestamp", "temperature", title="1. Reefer Internal Temperature Trajectory (°C)", y_title="Temperature (°C)")
-        st.plotly_chart(fig_t, use_container_width=True)
+        st.plotly_chart(fig_t, width="stretch")
 
     with r1_c2:
         fig_h = create_line_chart(sample_series, "timestamp", "humidity", title="2. Internal Relative Humidity Saturation (%)", y_title="Humidity (%)")
-        st.plotly_chart(fig_h, use_container_width=True)
+        st.plotly_chart(fig_h, width="stretch")
 
     # 3. Temperature versus humidity
     # 4. Vibration analysis
@@ -179,12 +179,12 @@ def render():
         fig_scat = create_scatter_plot(scatter_sample, 
                                        "temperature", "humidity", color_col="sensor_status", 
                                        title="3. Temperature vs. Humidity Exposure Profile")
-        st.plotly_chart(fig_scat, use_container_width=True)
+        st.plotly_chart(fig_scat, width="stretch")
 
     with r2_c2:
         fig_vibe_hist = px.histogram(filtered_sensor, x="vibration", nbins=30, title="4. Vibration Accelerometer Distribution (g RMS)", color_discrete_sequence=[COLORS["primary"]])
         fig_vibe_hist.update_layout(**THEME_LAYOUT)
-        st.plotly_chart(fig_vibe_hist, use_container_width=True)
+        st.plotly_chart(fig_vibe_hist, width="stretch")
 
     # 5. Environmental condition distribution
     # 6. Container-wise environmental comparison
@@ -192,7 +192,7 @@ def render():
     with r3_c1:
         stat_colors = {"Normal": COLORS["info"], "Warning": COLORS["warning"], "Critical": COLORS["critical"]}
         fig_stat = create_donut_chart(filtered_sensor, "sensor_status", title="5. Environmental Condition Classification", color_map=stat_colors)
-        st.plotly_chart(fig_stat, use_container_width=True)
+        st.plotly_chart(fig_stat, width="stretch")
 
     with r3_c2:
         cont_compare = filtered_sensor.groupby("container_id").agg({"temperature": "mean", "humidity": "mean"}).reset_index().head(12)
@@ -200,7 +200,7 @@ def render():
         fig_cont.add_trace(go.Bar(x=cont_compare["container_id"], y=cont_compare["temperature"], name="Avg Temp (°C)", marker_color=COLORS["critical"]))
         fig_cont.add_trace(go.Bar(x=cont_compare["container_id"], y=cont_compare["humidity"], name="Avg Humidity (%)", marker_color=COLORS["secondary"]))
         fig_cont.update_layout(barmode="group", title="6. Container-Wise Micro-Climate Comparison", **THEME_LAYOUT)
-        st.plotly_chart(fig_cont, use_container_width=True)
+        st.plotly_chart(fig_cont, width="stretch")
 
     # 7. Daily temperature variation
     # 8. Environmental anomaly analysis (Isolation Forest)
@@ -215,7 +215,7 @@ def render():
         fig_daily.add_trace(go.Scatter(x=daily_spread["date"], y=daily_spread["min"], name="Min Recorded", line={"color": COLORS["info"]}, fill="tonexty", fillcolor="rgba(16, 36, 58, 0.1)"))
         fig_daily.add_trace(go.Scatter(x=daily_spread["date"], y=daily_spread["mean"], name="Mean Temperature", line={"color": COLORS["primary"], "width": 2}))
         fig_daily.update_layout(title="7. Daily Reefer Ambient Range & Spread", **THEME_LAYOUT)
-        st.plotly_chart(fig_daily, use_container_width=True)
+        st.plotly_chart(fig_daily, width="stretch")
 
     with r4_c2:
         ml_counts = sensor_ml["ml_anomaly_label"].value_counts().reset_index()
@@ -223,7 +223,7 @@ def render():
         fig_ml_bar = create_bar_chart(ml_counts, "label", "count", color_col="label", 
                                       color_map={"Normal": COLORS["info"], "Anomaly": COLORS["critical"]},
                                       title="8. Isolation Forest ML Sensor Anomaly Detection Distribution")
-        st.plotly_chart(fig_ml_bar, use_container_width=True)
+        st.plotly_chart(fig_ml_bar, width="stretch")
 
     # 9. Micro-Climate Telemetry vs. Shipment Transit Conditions
     st.markdown("---")
@@ -249,7 +249,7 @@ def render():
                 yaxis_title="Temperature (°C)",
                 **THEME_LAYOUT
             )
-            st.plotly_chart(fig_rel_temp, use_container_width=True)
+            st.plotly_chart(fig_rel_temp, width="stretch")
 
         with w_c2:
             fig_rel_vibe = go.Figure()
@@ -267,7 +267,7 @@ def render():
                 yaxis_title="Vibration Acceleration (g)",
                 **THEME_LAYOUT
             )
-            st.plotly_chart(fig_rel_vibe, use_container_width=True)
+            st.plotly_chart(fig_rel_vibe, width="stretch")
 
 
 if __name__ == "__main__":

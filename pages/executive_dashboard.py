@@ -350,7 +350,7 @@ def render():
                         "risk_category": "Risk Tier",
                         "recommended_action": "Recommended Action"
                     }),
-                    use_container_width=True,
+                    width="stretch",
                     height=220,
                 )
 
@@ -374,7 +374,7 @@ def render():
             title="1. Shipment Status Distribution",
             color_map=status_colors,
         )
-        st.plotly_chart(fig_donut, use_container_width=True)
+        st.plotly_chart(fig_donut, width="stretch")
 
     with r1_col2:
         # Commodity Price Comparison – avg modal price by commodity category (filtered)
@@ -395,7 +395,7 @@ def render():
                 title="2. Commodity Price Comparison (Avg Modal ₹/kg)",
                 orientation="v",
             )
-            st.plotly_chart(fig_price_comp, use_container_width=True)
+            st.plotly_chart(fig_price_comp, width="stretch")
         else:
             st.info("No price data matches the current filters.")
 
@@ -427,7 +427,7 @@ def render():
                 "Avg Humidity (%)",
                 "3. Temperature & Humidity Trends (Filtered Scope)",
             )
-            st.plotly_chart(fig_dual, use_container_width=True)
+            st.plotly_chart(fig_dual, width="stretch")
         else:
             st.info("No sensor telemetry matches the current filters.")
 
@@ -445,7 +445,7 @@ def render():
                 title="4. Spoilage Risk Distribution (Project-Defined Tiers)",
                 color_map=risk_color_map,
             )
-            st.plotly_chart(fig_risk_donut, use_container_width=True)
+            st.plotly_chart(fig_risk_donut, width="stretch")
         else:
             st.info("No risk data to display for current filters.")
 
@@ -470,7 +470,7 @@ def render():
                 color_col="state",
                 title="5. Market-wise Average Price Analytics (₹/kg)",
             )
-            st.plotly_chart(fig_mkt_p, use_container_width=True)
+            st.plotly_chart(fig_mkt_p, width="stretch")
         else:
             st.info("No market price data matches the current filters.")
 
@@ -478,7 +478,7 @@ def render():
         # State-wise shipment visualization using coordinates
         if not markets_df.empty and "latitude" in markets_df.columns:
             fig_map = create_state_market_map(markets_df)
-            st.plotly_chart(fig_map, use_container_width=True)
+            st.plotly_chart(fig_map, width="stretch")
         else:
             st.info("No geographic market data available for map visualization.")
 
@@ -507,7 +507,7 @@ def render():
                 title="7. Top Commodities by Shipped Volume (Metric Tonnes)",
                 orientation="v",
             )
-            st.plotly_chart(fig_comm_bar, use_container_width=True)
+            st.plotly_chart(fig_comm_bar, width="stretch")
         else:
             st.info("No commodity volume data for current filters.")
 
@@ -522,7 +522,7 @@ def render():
                 color_col="recommendation_status",
                 title="8. Top Simulated Arbitrage Opportunities by Net Gain (₹)",
             )
-            st.plotly_chart(fig_arb_bar, use_container_width=True)
+            st.plotly_chart(fig_arb_bar, width="stretch")
         else:
             st.info("No arbitrage opportunities match the current shipment filters.")
 

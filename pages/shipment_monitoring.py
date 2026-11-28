@@ -126,7 +126,7 @@ def render():
                     "estimated_remaining_shelf_life": "Shelf Life (Days)",
                     "departure_date": "Departure"
                 }),
-                use_container_width=True,
+                width="stretch",
                 height=180
             )
 
@@ -150,11 +150,11 @@ def render():
         with p_r1:
             stat_colors = {"In Transit": COLORS["info"], "Delivered": COLORS["success"], "At Risk": COLORS["critical"], "Delayed": COLORS["warning"], "Completed": COLORS["primary"]}
             fig_perf_status = create_donut_chart(display_df, "shipment_status", title="Fleet Operational Status Distribution", color_map=stat_colors)
-            st.plotly_chart(fig_perf_status, use_container_width=True)
+            st.plotly_chart(fig_perf_status, width="stretch")
         with p_r2:
             sample_sub = display_df.sample(n=min(300, len(display_df)), random_state=42) if len(display_df) > 0 else display_df
             fig_perf_scatter = create_scatter_plot(sample_sub, "distance_km", "transport_cost", color_col="shipment_status", title="Corridor Distance (km) vs. Transport Cost (₹)")
-            st.plotly_chart(fig_perf_scatter, use_container_width=True)
+            st.plotly_chart(fig_perf_scatter, width="stretch")
 
     # ------------------------------------------------------------------
     # Search & Multi-Factor Filters
@@ -266,7 +266,7 @@ def render():
         "risk_level": "Risk Level"
     })
 
-    st.dataframe(table_display, use_container_width=True, height=300)
+    st.dataframe(table_display, width="stretch", height=300)
 
     # ------------------------------------------------------------------
     # Detailed Shipment Inspection Pane
@@ -342,7 +342,7 @@ def render():
                     title=f"Temperature Profile (°C) – {ship_row['container_id']}",
                     y_title="Temperature (°C)"
                 )
-                st.plotly_chart(fig_t, use_container_width=True)
+                st.plotly_chart(fig_t, width="stretch")
 
             with tc2:
                 fig_h = create_line_chart(
@@ -350,7 +350,7 @@ def render():
                     title=f"Relative Humidity (%) – {ship_row['container_id']}",
                     y_title="Relative Humidity (%)"
                 )
-                st.plotly_chart(fig_h, use_container_width=True)
+                st.plotly_chart(fig_h, width="stretch")
 
             with tc3:
                 fig_v = create_line_chart(
@@ -358,7 +358,7 @@ def render():
                     title=f"Vibration Acceleration (g) – {ship_row['container_id']}",
                     y_title="Vibration (g-force)"
                 )
-                st.plotly_chart(fig_v, use_container_width=True)
+                st.plotly_chart(fig_v, width="stretch")
 
             with st.expander(f"📄 View Raw Sensor Reading Records ({len(ship_sensors)} records)"):
                 st.dataframe(
@@ -366,7 +366,7 @@ def render():
                         "sensor_id", "container_id", "timestamp",
                         "temperature", "humidity", "vibration", "sensor_status"
                     ]],
-                    use_container_width=True
+                    width="stretch"
                 )
         else:
             st.info(f"No sensor telemetry records found for Shipment `{selected_shipment_id}`.")

@@ -167,7 +167,7 @@ def render():
                     "sensor_status": "Threshold Status",
                     "ml_anomaly_label": "ML Flag"
                 }),
-                use_container_width=True,
+                width="stretch",
                 height=200
             )
 
@@ -196,20 +196,20 @@ def render():
         st.write("")
         st.write("")
         if not st.session_state.sim_active:
-            if st.button("▶️ Start Stream", use_container_width=True, type="primary", key="btn_start_sim"):
+            if st.button("▶️ Start Stream", width="stretch", type="primary", key="btn_start_sim"):
                 st.session_state.sim_active = True
                 st.session_state.sim_step = 0
                 st.session_state.sim_buffer = []
                 st.rerun()
         else:
-            if st.button("⏸️ Pause Stream", use_container_width=True, key="btn_pause_sim"):
+            if st.button("⏸️ Pause Stream", width="stretch", key="btn_pause_sim"):
                 st.session_state.sim_active = False
                 st.rerun()
 
     with ctrl_col4:
         st.write("")
         st.write("")
-        if st.button("⏹️ Reset Stream", use_container_width=True, key="btn_reset_sim"):
+        if st.button("⏹️ Reset Stream", width="stretch", key="btn_reset_sim"):
             st.session_state.sim_active = False
             st.session_state.sim_step = 0
             st.session_state.sim_buffer = []
@@ -283,7 +283,7 @@ def render():
             title=f"1. Temperature Trend Profile (°C)",
             y_title="Temperature (°C)"
         )
-        st.plotly_chart(fig_temp, use_container_width=True)
+        st.plotly_chart(fig_temp, width="stretch")
 
     with r1_c2:
         fig_hum = create_line_chart(
@@ -291,7 +291,7 @@ def render():
             title=f"2. Relative Humidity Saturation Trend (%)",
             y_title="Relative Humidity (%)"
         )
-        st.plotly_chart(fig_hum, use_container_width=True)
+        st.plotly_chart(fig_hum, width="stretch")
 
     # Row 2: Vibration Trend Chart & Multivariate Scatter Plot
     r2_c1, r2_c2 = st.columns(2)
@@ -301,7 +301,7 @@ def render():
             title=f"3. Vibration Trend Accelerometer (g-force)",
             y_title="Vibration (g)"
         )
-        st.plotly_chart(fig_vibe, use_container_width=True)
+        st.plotly_chart(fig_vibe, width="stretch")
 
     with r2_c2:
         scatter_sample = filtered_sensors.sample(n=min(600, len(filtered_sensors)), random_state=42) if not filtered_sensors.empty else pd.DataFrame()
@@ -311,7 +311,7 @@ def render():
                 color_col="ml_anomaly_label",
                 title="4. Temperature vs. Humidity (Isolation Forest Anomaly Labels)"
             )
-            st.plotly_chart(fig_scat, use_container_width=True)
+            st.plotly_chart(fig_scat, width="stretch")
         else:
             st.info("No data for multivariate scatter plot.")
 
@@ -330,7 +330,7 @@ def render():
             ship_counts, "shipment_id", "sensor_id",
             title="5. Top Shipments by Sensor Telemetry Volume"
         )
-        st.plotly_chart(fig_ship_bar, use_container_width=True)
+        st.plotly_chart(fig_ship_bar, width="stretch")
 
     with r3_c2:
         stat_colors = {
@@ -344,7 +344,7 @@ def render():
             title="6. Sensor Status Distribution (Threshold Compliance)",
             color_map=stat_colors
         )
-        st.plotly_chart(fig_status_donut, use_container_width=True)
+        st.plotly_chart(fig_status_donut, width="stretch")
 
     # ------------------------------------------------------------------
     # Shipment-Wise Detailed Sensor Telemetry Manifest
@@ -371,7 +371,7 @@ def render():
             "sensor_status": "Status",
             "ml_anomaly_label": "Anomaly Flag"
         }),
-        use_container_width=True,
+        width="stretch",
         height=260
     )
 

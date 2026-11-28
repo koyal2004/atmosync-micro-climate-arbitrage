@@ -204,7 +204,7 @@ def render():
                 "net_margin_pct": "Net Margin (%)",
                 "recommendation_reason": "Decision Rationale"
             }),
-            use_container_width=True,
+            width="stretch",
             height=260
         )
     else:
@@ -239,7 +239,7 @@ def render():
             yaxis_title="Price (₹/kg)",
             **THEME_LAYOUT
         )
-        st.plotly_chart(fig_src_dst, use_container_width=True)
+        st.plotly_chart(fig_src_dst, width="stretch")
 
     with c2:
         comm_spread = (
@@ -253,7 +253,7 @@ def render():
             comm_spread, "commodity_name", "gross_price_advantage",
             title="2. Commodity Average Gross Price Spread (₹/kg)"
         )
-        st.plotly_chart(fig_diff, use_container_width=True)
+        st.plotly_chart(fig_diff, width="stretch")
 
     # Row 2: Top Destination Mandis & Top Profit Opportunities
     c3, c4 = st.columns(2)
@@ -271,7 +271,7 @@ def render():
                 top_mkts, "alternative_market_name", "estimated_net_benefit",
                 title="3. Top Destination Mandis by Cumulative Net Gain (₹)"
             )
-            st.plotly_chart(fig_top_m, use_container_width=True)
+            st.plotly_chart(fig_top_m, width="stretch")
         else:
             st.info("No profitable destination markets to display in chart.")
 
@@ -283,7 +283,7 @@ def render():
             color_map={"Profitable Opportunity": COLORS["success"], "Unprofitable": COLORS["critical"]},
             title="4. Top 10 Arbitrage Scenarios Ranked by Net Benefit (₹)"
         )
-        st.plotly_chart(fig_ben_rank, use_container_width=True)
+        st.plotly_chart(fig_ben_rank, width="stretch")
 
     # Row 3: Margin Waterfall Chart & Opportunity Classification
     c5, c6 = st.columns(2)
@@ -304,7 +304,7 @@ def render():
                 "Estimated Net Benefit": net_amt
             }
             fig_wf = create_waterfall_chart(waterfall_data, title=f"5. Profit Margin Waterfall ({best_single['shipment_id']})")
-            st.plotly_chart(fig_wf, use_container_width=True)
+            st.plotly_chart(fig_wf, width="stretch")
         else:
             st.info("No waterfall data available.")
 
@@ -318,7 +318,7 @@ def render():
             title="6. Profitable vs. Unprofitable Scenarios",
             color_map=tier_colors
         )
-        st.plotly_chart(fig_opp_donut, use_container_width=True)
+        st.plotly_chart(fig_opp_donut, width="stretch")
 
     # Row 4: Route Divergence Map
     st.markdown("#### 7. Dynamic Geospatial Corridor & Rerouting Divergence Map")
@@ -368,7 +368,7 @@ def render():
                 "profitability_label": "Profitability",
                 "recommendation_status": "Tier"
             }),
-            use_container_width=True
+            width="stretch"
         )
 
 
