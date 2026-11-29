@@ -471,3 +471,85 @@ def enrich_shipments_operational_view(
     return df
 
 
+def compute_sensor_statistical_summary(sensor_df: pd.DataFrame) -> Dict[str, Any]:
+    """
+    Compute min, avg, max statistics for temperature, humidity, and vibration
+    across valid sensor readings. Handles empty or missing-value DataFrames safely.
+    """
+    if sensor_df is None or sensor_df.empty:
+        return {
+            "count": 0,
+            "unique_shipments": 0,
+            "unique_containers": 0,
+            "temp_min": 0.0, "temp_avg": 0.0, "temp_max": 0.0,
+            "hum_min": 0.0, "hum_avg": 0.0, "hum_max": 0.0,
+            "vibe_min": 0.0, "vibe_avg": 0.0, "vibe_max": 0.0,
+        }
+
+    t = pd.to_numeric(sensor_df.get("temperature", pd.Series(dtype=float)), errors="coerce").dropna()
+    h = pd.to_numeric(sensor_df.get("humidity", pd.Series(dtype=float)), errors="coerce").dropna()
+    v = pd.to_numeric(sensor_df.get("vibration", pd.Series(dtype=float)), errors="coerce").dropna()
+
+    return {
+        "count": int(len(sensor_df)),
+        "unique_shipments": int(sensor_df["shipment_id"].nunique()) if "shipment_id" in sensor_df.columns else 0,
+        "unique_containers": int(sensor_df["container_id"].nunique()) if "container_id" in sensor_df.columns else 0,
+        "temp_min": round(float(t.min()), 1) if not t.empty else 0.0,
+        "temp_avg": round(float(t.mean()), 1) if not t.empty else 0.0,
+        "temp_max": round(float(t.max()), 1) if not t.empty else 0.0,
+        "hum_min": round(float(h.min()), 1) if not h.empty else 0.0,
+        "hum_avg": round(float(h.mean()), 1) if not h.empty else 0.0,
+        "hum_max": round(float(h.max()), 1) if not h.empty else 0.0,
+        "vibe_min": round(float(v.min()), 2) if not v.empty else 0.0,
+        "vibe_avg": round(float(v.mean()), 2) if not v.empty else 0.0,
+        "vibe_max": round(float(v.max()), 2) if not v.empty else 0.0,
+    }
+
+
+def detect_project_threshold_excursions(
+    sensor_df: pd.DataFrame,
+    max_temp: float = 15.0,
+    min_temp: float = 2.0,
+    max_hum: float = 92.0,
+    max_vibe: float = 2.0,
+) -> pd.DataFrame:
+    """
+    Identify unusual sensor readings exceeding project-defined assumption thresholds
+    (not validated industrial safety standards) and tag each with its shipment_id and reason.
+    """
+    if sensor_df is None or sensor_df.empty:
+        return pd.DataFrame()
+
+    df = sensor_df.copy()
+    t = pd.to_numeric(df.get("temperature"), errors="coerce")
+    h = pd.to_numeric(df.get("humidity"), errors="coerce")
+    v = pd.to_numeric(df.get("vibration"), errors="coerce")
+
+    high_t = t > max_temp
+    low_t = t < min_temp
+    high_h = h > max_hum
+    high_v = v > max_vibe
+
+    any_breach = high_t | low_t | high_h | high_v
+    flagged = df[any_breach].copy()
+    if flagged.empty:
+        return pd.DataFrame()
+
+    reasons = []
+    for idx in flagged.index:
+        r_parts = []
+        if bool(high_t.loc[idx]):
+            r_parts.append(f"High Temp (>{max_temp:.1f}°C)")
+        if bool(low_t.loc[idx]):
+            r_parts.append(f"Low Temp (<{min_temp:.1f}°C)")
+        if bool(high_h.loc[idx]):
+            r_parts.append(f"High Humidity (>{max_hum:.1f}%)")
+        if bool(high_v.loc[idx]):
+            r_parts.append(f"High Vibration (>{max_vibe:.1f}g)")
+        reasons.append("; ".join(r_parts))
+
+    flagged["excursion_reason"] = reasons
+    return flagged
+
+
+

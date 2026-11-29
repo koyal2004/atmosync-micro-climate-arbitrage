@@ -19,6 +19,10 @@ from utils.charts import (
     create_donut_chart, create_dual_axis_chart
 )
 from modules.anomaly_detection import run_sensor_anomaly_detection
+from modules.analytics import (
+    compute_sensor_statistical_summary,
+    detect_project_threshold_excursions,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -139,6 +143,60 @@ def render():
         st.markdown(render_kpi_card("Active Reefers", f"{active_containers:,}", "Monitored containers", icon="📡"), unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
+
+    # Statistical Min / Avg / Max Summary Strip
+    stats_sum = compute_sensor_statistical_summary(filtered_sensors)
+    with st.expander("📊 Statistical Telemetry Summary (Min / Avg / Max Across Filtered Scope)", expanded=True):
+        s_c1, s_c2, s_c3, s_c4 = st.columns(4)
+        with s_c1:
+            st.metric("Temperature Range (°C)", f"{stats_sum['temp_avg']} °C avg", f"Min: {stats_sum['temp_min']}°C | Max: {stats_sum['temp_max']}°C")
+        with s_c2:
+            st.metric("Humidity Range (% RH)", f"{stats_sum['hum_avg']} % avg", f"Min: {stats_sum['hum_min']}% | Max: {stats_sum['hum_max']}%")
+        with s_c3:
+            st.metric("Vibration Range (g RMS)", f"{stats_sum['vibe_avg']} g avg", f"Min: {stats_sum['vibe_min']}g | Max: {stats_sum['vibe_max']}g")
+        with s_c4:
+            st.metric("Linked Shipments", f"{stats_sum['unique_shipments']:,}", f"{stats_sum['count']:,} total packets")
+
+    # Project-Defined Threshold Excursions & Alerts (Assumptions, Not Industrial Standards)
+    with st.expander("🔍 Project-Defined Threshold Excursion Detector (Analytical Assumptions)", expanded=False):
+        st.caption(
+            "⚠️ **Project Assumption Notice:** The thresholds below are project-defined analytical assumptions "
+            "for demonstration purposes and are **not validated industrial cold-chain safety standards**."
+        )
+        th_c1, th_c2, th_c3, th_c4 = st.columns(4)
+        with th_c1:
+            p_max_t = st.number_input("Max Temp (°C)", min_value=5.0, max_value=40.0, value=15.0, step=0.5, key="iot_th_max_t")
+        with th_c2:
+            p_min_t = st.number_input("Min Temp (°C)", min_value=-10.0, max_value=15.0, value=2.0, step=0.5, key="iot_th_min_t")
+        with th_c3:
+            p_max_h = st.number_input("Max Humidity (%)", min_value=60.0, max_value=100.0, value=92.0, step=1.0, key="iot_th_max_h")
+        with th_c4:
+            p_max_v = st.number_input("Max Vibration (g)", min_value=0.5, max_value=5.0, value=2.0, step=0.1, key="iot_th_max_v")
+
+        excursions_df = detect_project_threshold_excursions(
+            filtered_sensors, max_temp=p_max_t, min_temp=p_min_t, max_hum=p_max_h, max_vibe=p_max_v
+        )
+        if excursions_df.empty:
+            st.success("🟢 Zero readings exceed the selected project-defined threshold assumptions.")
+        else:
+            st.warning(f"⚠️ **{len(excursions_df):,} reading(s)** across **{excursions_df['shipment_id'].nunique()} shipment(s)** exceeded the selected project thresholds.")
+            st.dataframe(
+                excursions_df[[
+                    "sensor_id", "shipment_id", "container_id", "timestamp",
+                    "temperature", "humidity", "vibration", "excursion_reason"
+                ]].head(50).rename(columns={
+                    "sensor_id": "Sensor ID",
+                    "shipment_id": "Shipment ID",
+                    "container_id": "Container ID",
+                    "timestamp": "Timestamp",
+                    "temperature": "Temp (°C)",
+                    "humidity": "Humidity (%)",
+                    "vibration": "Vibration (g)",
+                    "excursion_reason": "Threshold Breached"
+                }),
+                width="stretch",
+                height=220,
+            )
 
     # ------------------------------------------------------------------
     # Abnormal Readings Alert Callout
@@ -345,6 +403,44 @@ def render():
             color_map=stat_colors
         )
         st.plotly_chart(fig_status_donut, width="stretch")
+
+    # ------------------------------------------------------------------
+    # Shipment-Wise Sensor Trend Comparison
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("🚚 Shipment-Wise Sensor Trend Comparison")
+    st.caption("Compare temperature, humidity, and vibration trajectories across selected shipments.")
+
+    ship_options = sorted(filtered_sensors["shipment_id"].dropna().unique().tolist())
+    default_compare = ship_options[:3] if len(ship_options) >= 3 else ship_options
+    selected_compare_ships = st.multiselect(
+        "Select up to 4 Shipments to Compare:",
+        options=ship_options,
+        default=default_compare,
+        max_selections=4,
+        key="iot_compare_shipments",
+    )
+
+    if selected_compare_ships:
+        comp_df = filtered_sensors[filtered_sensors["shipment_id"].isin(selected_compare_ships)].sort_values("timestamp")
+        if not comp_df.empty:
+            cc1, cc2 = st.columns(2)
+            with cc1:
+                fig_comp_t = create_line_chart(
+                    comp_df, "timestamp", "temperature", color_col="shipment_id",
+                    title="Shipment Comparison: Temperature Trajectory (°C)", y_title="Temperature (°C)"
+                )
+                st.plotly_chart(fig_comp_t, width="stretch")
+            with cc2:
+                fig_comp_h = create_line_chart(
+                    comp_df, "timestamp", "humidity", color_col="shipment_id",
+                    title="Shipment Comparison: Relative Humidity (%)", y_title="Humidity (%)"
+                )
+                st.plotly_chart(fig_comp_h, width="stretch")
+        else:
+            st.info("No sensor readings available for the selected shipments.")
+    else:
+        st.info("Select one or more shipments above to compare environmental trends.")
 
     # ------------------------------------------------------------------
     # Shipment-Wise Detailed Sensor Telemetry Manifest

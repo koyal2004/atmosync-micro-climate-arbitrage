@@ -14,6 +14,8 @@ from modules.analytics import (
     compute_executive_dashboard_summary,
     compute_period_comparison,
     enrich_shipments_operational_view,
+    compute_sensor_statistical_summary,
+    detect_project_threshold_excursions,
     generate_automated_insights
 )
 from modules.risk_engine import calculate_shipment_risk
@@ -201,3 +203,33 @@ def test_enrich_shipments_operational_view_controlled():
     assert r2["source_market"] == "Unknown Origin"
     assert r2["schedule_status"] == "Completed"
     assert r2["sensor_condition_summary"] == "No telemetry"
+
+
+def test_sensor_statistical_summary_and_excursions():
+    # Empty DataFrames handled safely
+    empty_stats = compute_sensor_statistical_summary(pd.DataFrame())
+    assert empty_stats["count"] == 0
+    assert empty_stats["temp_avg"] == 0.0
+    assert detect_project_threshold_excursions(pd.DataFrame()).empty
+
+    sample_sensors = pd.DataFrame([
+        {"sensor_id": "S1", "shipment_id": "SHP-1", "container_id": "C1", "timestamp": "2026-11-20 10:00:00", "temperature": 10.0, "humidity": 80.0, "vibration": 0.5, "sensor_status": "Normal"},
+        {"sensor_id": "S2", "shipment_id": "SHP-2", "container_id": "C2", "timestamp": "2026-11-20 11:00:00", "temperature": 20.0, "humidity": 95.0, "vibration": 2.5, "sensor_status": "Critical"},
+        {"sensor_id": "S3", "shipment_id": "SHP-1", "container_id": "C1", "timestamp": "2026-11-20 12:00:00", "temperature": None, "humidity": 85.0, "vibration": 1.0, "sensor_status": "Normal"},
+    ])
+    stats = compute_sensor_statistical_summary(sample_sensors)
+    assert stats["count"] == 3
+    assert stats["unique_shipments"] == 2
+    assert stats["temp_min"] == 10.0
+    assert stats["temp_avg"] == 15.0  # (10 + 20) / 2 ignoring None
+    assert stats["temp_max"] == 20.0
+    assert stats["hum_min"] == 80.0
+    assert stats["hum_max"] == 95.0
+    assert stats["vibe_max"] == 2.5
+
+    excursions = detect_project_threshold_excursions(sample_sensors, max_temp=15.0, min_temp=2.0, max_hum=92.0, max_vibe=2.0)
+    assert len(excursions) == 1
+    assert excursions.iloc[0]["shipment_id"] == "SHP-2"
+    assert "High Temp" in excursions.iloc[0]["excursion_reason"]
+    assert "High Humidity" in excursions.iloc[0]["excursion_reason"]
+    assert "High Vibration" in excursions.iloc[0]["excursion_reason"]

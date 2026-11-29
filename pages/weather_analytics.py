@@ -16,7 +16,11 @@ from utils.charts import (
     create_donut_chart, THEME_LAYOUT
 )
 from modules.anomaly_detection import run_sensor_anomaly_detection
-from modules.analytics import compute_weather_shipment_relationship
+from modules.analytics import (
+    compute_weather_shipment_relationship,
+    compute_sensor_statistical_summary,
+    detect_project_threshold_excursions,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -146,9 +150,21 @@ def render():
 
     st.markdown("<br>", unsafe_allow_html=True)
 
-    # Configurable Environmental Thresholds Expander
-    with st.expander("⚙️ Configure Parametric Environmental Thresholds (Analytical Assumptions)"):
-        st.markdown("Adjust hypothetical thermal safety margins applied across reefer consignments for scenario testing.")
+    # Configurable Environmental Thresholds Expander (Project Assumptions)
+    w_stats = compute_sensor_statistical_summary(filtered_sensor)
+    with st.expander("⚙️ Configure Parametric Environmental Thresholds & Min/Avg/Max Summary (Project Assumptions)"):
+        st.caption(
+            "⚠️ **Project Assumption Notice:** Thresholds below are hypothetical project-defined assumptions "
+            "for simulation and are **not validated industrial safety standards**."
+        )
+        ws1, ws2, ws3 = st.columns(3)
+        with ws1:
+            st.metric("Temperature (Min / Avg / Max)", f"{w_stats['temp_avg']} °C", f"{w_stats['temp_min']}°C to {w_stats['temp_max']}°C")
+        with ws2:
+            st.metric("Humidity (Min / Avg / Max)", f"{w_stats['hum_avg']} %", f"{w_stats['hum_min']}% to {w_stats['hum_max']}%")
+        with ws3:
+            st.metric("Vibration (Min / Avg / Max)", f"{w_stats['vibe_avg']} g", f"{w_stats['vibe_min']}g to {w_stats['vibe_max']}g")
+
         tc1, tc2, tc3 = st.columns(3)
         with tc1:
             warn_temp_thresh = st.slider("Thermal Warning Boundary (°C)", min_value=12.0, max_value=24.0, value=15.0, step=0.5)
@@ -156,6 +172,25 @@ def render():
             crit_temp_thresh = st.slider("Thermal Critical Boundary (°C)", min_value=18.0, max_value=32.0, value=22.0, step=0.5)
         with tc3:
             crit_hum_thresh = st.slider("Moisture Critical Boundary (% RH)", min_value=85.0, max_value=99.0, value=95.0, step=1.0)
+
+        w_excursions = detect_project_threshold_excursions(
+            filtered_sensor, max_temp=warn_temp_thresh, min_temp=0.0, max_hum=crit_hum_thresh, max_vibe=2.5
+        )
+        if not w_excursions.empty:
+            st.warning(
+                f"🚨 {len(w_excursions):,} reading(s) across {w_excursions['shipment_id'].nunique()} shipment(s) "
+                f"exceeded Temp > {warn_temp_thresh}°C or Humidity > {crit_hum_thresh}%."
+            )
+            st.dataframe(
+                w_excursions[[
+                    "sensor_id", "shipment_id", "container_id", "timestamp",
+                    "temperature", "humidity", "vibration", "excursion_reason"
+                ]].head(25),
+                width="stretch",
+                height=180,
+            )
+        else:
+            st.success("🟢 All filtered readings fall within the configured project-assumption boundaries.")
 
     st.subheader(f"📊 Micro-Climate Analytical Suite ({len(filtered_sensor):,} telemetry points)")
 
