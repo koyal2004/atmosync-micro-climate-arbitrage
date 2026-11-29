@@ -361,3 +361,113 @@ def compute_period_comparison(
     })
     return result
 
+
+def enrich_shipments_operational_view(
+    shipments_df: pd.DataFrame,
+    commodities_df: pd.DataFrame,
+    markets_df: pd.DataFrame,
+    sensor_df: pd.DataFrame,
+    risk_df: Optional[pd.DataFrame] = None,
+    reference_date: Optional[pd.Timestamp] = None,
+) -> pd.DataFrame:
+    """
+    Build an enriched operational DataFrame for Shipment Monitoring:
+    - Safely maps commodity, origin market, and destination market names.
+    - Computes expected transit duration and schedule delay flags from departure & expected arrival dates.
+    - Aggregates per-shipment sensor condition summaries (temperature, humidity, vibration, reading count).
+    - Attaches spoilage risk score, risk level, and remaining shelf life safely.
+    """
+    if shipments_df is None or shipments_df.empty:
+        return pd.DataFrame()
+
+    df = shipments_df.copy()
+
+    mkt_names = (
+        dict(zip(markets_df["market_id"], markets_df["market_name"]))
+        if markets_df is not None and not markets_df.empty
+        else {}
+    )
+    comm_names = (
+        dict(zip(commodities_df["commodity_id"], commodities_df["commodity_name"]))
+        if commodities_df is not None and not commodities_df.empty
+        else {}
+    )
+
+    df["commodity"] = df["commodity_id"].map(comm_names).fillna("Unknown Commodity")
+    df["source_market"] = df["source_market_id"].map(mkt_names).fillna("Unknown Origin")
+    df["destination_market"] = df["destination_market_id"].map(mkt_names).fillna("Unknown Destination")
+
+    # Safe date parsing & schedule delay identification
+    df["departure_date_dt"] = pd.to_datetime(df.get("departure_date"), errors="coerce")
+    df["expected_arrival_dt"] = pd.to_datetime(df.get("expected_arrival_date"), errors="coerce")
+
+    df["expected_transit_days"] = (
+        (df["expected_arrival_dt"] - df["departure_date_dt"]).dt.days.fillna(0).clip(lower=0).astype(int)
+    )
+
+    if reference_date is None:
+        valid_dates = pd.concat([df["departure_date_dt"], df["expected_arrival_dt"]]).dropna()
+        ref_dt = valid_dates.max() if not valid_dates.empty else pd.Timestamp.today().normalize()
+    else:
+        ref_dt = pd.to_datetime(reference_date)
+
+    # Identify overdue active shipments (not Delivered/Completed and expected_arrival < reference_date)
+    active_mask = ~df["shipment_status"].isin(["Delivered", "Completed"])
+    overdue_days = (ref_dt - df["expected_arrival_dt"]).dt.days.fillna(0).astype(int)
+    df["delay_days"] = np.where(active_mask & (overdue_days > 0), overdue_days, 0)
+
+    def _sched_label(row) -> str:
+        if row["shipment_status"] in ("Delivered", "Completed"):
+            return "Completed"
+        if row["delay_days"] > 0:
+            return f"Overdue ({int(row['delay_days'])}d)"
+        if row["shipment_status"] == "Delayed":
+            return "Delayed"
+        if pd.isna(row["expected_arrival_dt"]):
+            return "Date Missing"
+        return "On Schedule"
+
+    df["schedule_status"] = df.apply(_sched_label, axis=1)
+
+    # Aggregate sensor condition summaries per shipment
+    if sensor_df is not None and not sensor_df.empty and "shipment_id" in sensor_df.columns:
+        sns_agg = sensor_df.groupby("shipment_id").agg(
+            avg_temp=("temperature", "mean"),
+            avg_hum=("humidity", "mean"),
+            avg_vibe=("vibration", "mean"),
+            sensor_count=("sensor_id", "count") if "sensor_id" in sensor_df.columns else ("temperature", "count"),
+        ).reset_index()
+        df = df.merge(sns_agg, on="shipment_id", how="left")
+    else:
+        df["avg_temp"] = np.nan
+        df["avg_hum"] = np.nan
+        df["avg_vibe"] = np.nan
+        df["sensor_count"] = 0
+
+    df["sensor_count"] = df["sensor_count"].fillna(0).astype(int)
+
+    def _fmt_sensor_cond(row) -> str:
+        if row["sensor_count"] == 0 or pd.isna(row["avg_temp"]):
+            return "No telemetry"
+        return f"{row['avg_temp']:.1f}°C | {row['avg_hum']:.0f}% RH | {row['avg_vibe']:.2f}g ({int(row['sensor_count'])})"
+
+    df["sensor_condition_summary"] = df.apply(_fmt_sensor_cond, axis=1)
+
+    # Attach risk level & score
+    if risk_df is not None and not risk_df.empty:
+        risk_cat_map = dict(zip(risk_df["shipment_id"], risk_df["risk_category"]))
+        risk_score_map = dict(zip(risk_df["shipment_id"], risk_df["risk_score"]))
+        shelf_map = dict(zip(risk_df["shipment_id"], risk_df["estimated_remaining_shelf_life"]))
+        df["risk_level"] = df["shipment_id"].map(risk_cat_map).fillna("Low")
+        df["risk_score"] = df["shipment_id"].map(risk_score_map).fillna(0.0)
+        if "estimated_remaining_shelf_life" not in df.columns:
+            df["estimated_remaining_shelf_life"] = df["shipment_id"].map(shelf_map).fillna(7.0)
+    else:
+        df["risk_level"] = "Low"
+        df["risk_score"] = 0.0
+        if "estimated_remaining_shelf_life" not in df.columns:
+            df["estimated_remaining_shelf_life"] = 7.0
+
+    return df
+
+

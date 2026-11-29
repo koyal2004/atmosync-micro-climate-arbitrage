@@ -13,6 +13,7 @@ from modules.analytics import (
     compute_weather_shipment_relationship,
     compute_executive_dashboard_summary,
     compute_period_comparison,
+    enrich_shipments_operational_view,
     generate_automated_insights
 )
 from modules.risk_engine import calculate_shipment_risk
@@ -128,3 +129,75 @@ def test_executive_dashboard_summary_and_period_comparison(core_data):
     assert comp["has_comparison"] is True
     assert comp["early_ships"] + comp["recent_ships"] == len(ships)
     assert compute_period_comparison(pd.DataFrame(), pd.DataFrame())["has_comparison"] is False
+
+
+def test_enrich_shipments_operational_view_controlled():
+    assert enrich_shipments_operational_view(
+        pd.DataFrame(), pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
+    ).empty
+
+    ships = pd.DataFrame([
+        {
+            "shipment_id": "SHP-1",
+            "container_id": "CONT-1",
+            "commodity_id": "C-1",
+            "source_market_id": "M-1",
+            "destination_market_id": "M-2",
+            "departure_date": "2026-11-01",
+            "expected_arrival_date": "2026-11-05",
+            "quantity_kg": 2000.0,
+            "transport_cost": 5000.0,
+            "distance_km": 300.0,
+            "shipment_status": "In Transit",
+            "estimated_remaining_shelf_life": 8.0,
+        },
+        {
+            "shipment_id": "SHP-2",
+            "container_id": "CONT-2",
+            "commodity_id": "C-MISSING",
+            "source_market_id": "M-MISSING",
+            "destination_market_id": "M-2",
+            "departure_date": "invalid-date",
+            "expected_arrival_date": "2026-11-10",
+            "quantity_kg": 1500.0,
+            "transport_cost": 4000.0,
+            "distance_km": 250.0,
+            "shipment_status": "Delivered",
+            "estimated_remaining_shelf_life": 6.0,
+        },
+    ])
+    comms = pd.DataFrame([{"commodity_id": "C-1", "commodity_name": "Tomato"}])
+    mkts = pd.DataFrame([
+        {"market_id": "M-1", "market_name": "Kolar"},
+        {"market_id": "M-2", "market_name": "Chennai"},
+    ])
+    sensors = pd.DataFrame([
+        {"sensor_id": "S1", "shipment_id": "SHP-1", "temperature": 14.0, "humidity": 85.0, "vibration": 1.1},
+        {"sensor_id": "S2", "shipment_id": "SHP-1", "temperature": 16.0, "humidity": 87.0, "vibration": 1.3},
+    ])
+    risk_df = pd.DataFrame([
+        {"shipment_id": "SHP-1", "risk_category": "High", "risk_score": 62.5, "estimated_remaining_shelf_life": 5.0},
+    ])
+
+    enriched = enrich_shipments_operational_view(
+        ships, comms, mkts, sensors, risk_df=risk_df, reference_date=pd.Timestamp("2026-11-08")
+    )
+    assert len(enriched) == 2
+
+    r1 = enriched[enriched["shipment_id"] == "SHP-1"].iloc[0]
+    r2 = enriched[enriched["shipment_id"] == "SHP-2"].iloc[0]
+
+    assert r1["commodity"] == "Tomato"
+    assert r1["expected_transit_days"] == 4
+    assert r1["delay_days"] == 3  # 2026-11-08 - 2026-11-05
+    assert r1["schedule_status"] == "Overdue (3d)"
+    assert r1["sensor_count"] == 2
+    assert "15.0°C" in r1["sensor_condition_summary"]
+    assert r1["risk_level"] == "High"
+    assert r1["risk_score"] == 62.5
+
+    # Missing IDs & missing sensor readings handled safely
+    assert r2["commodity"] == "Unknown Commodity"
+    assert r2["source_market"] == "Unknown Origin"
+    assert r2["schedule_status"] == "Completed"
+    assert r2["sensor_condition_summary"] == "No telemetry"

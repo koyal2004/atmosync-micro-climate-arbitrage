@@ -16,7 +16,10 @@ from utils.charts import (
     create_scatter_plot, THEME_LAYOUT
 )
 from modules.risk_engine import calculate_shipment_risk
-from modules.analytics import compute_shipment_performance_analytics
+from modules.analytics import (
+    compute_shipment_performance_analytics,
+    enrich_shipments_operational_view,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -49,30 +52,12 @@ def render():
         return
 
     # ------------------------------------------------------------------
-    # Data Enrichment & Spoilage Risk Calculation
+    # Data Enrichment, Delay Detection, Sensor Summaries & Spoilage Risk
     # ------------------------------------------------------------------
     risk_df = calculate_shipment_risk(shipments_df, commodities_df, sensor_df)
-
-    mkt_names = dict(zip(markets_df["market_id"], markets_df["market_name"]))
-    comm_names = dict(zip(commodities_df["commodity_id"], commodities_df["commodity_name"]))
-
-    display_df = shipments_df.copy()
-    display_df["commodity"] = display_df["commodity_id"].map(comm_names).fillna("Unknown")
-    display_df["source_market"] = display_df["source_market_id"].map(mkt_names).fillna("Origin")
-    display_df["destination_market"] = display_df["destination_market_id"].map(mkt_names).fillna("Destination")
-
-    if not risk_df.empty:
-        risk_map = dict(zip(risk_df["shipment_id"], risk_df["risk_category"]))
-        shelf_map = dict(zip(risk_df["shipment_id"], risk_df["estimated_remaining_shelf_life"]))
-        display_df["risk_level"] = display_df["shipment_id"].map(risk_map).fillna("Low")
-        # Ensure remaining shelf life reflects environmental risk calculation if available
-        if "estimated_remaining_shelf_life" not in display_df.columns:
-            display_df["estimated_remaining_shelf_life"] = display_df["shipment_id"].map(shelf_map).fillna(7.0)
-    else:
-        display_df["risk_level"] = "Low"
-
-    # Date parsing for date filtering
-    display_df["departure_date_dt"] = pd.to_datetime(display_df["departure_date"], errors="coerce")
+    display_df = enrich_shipments_operational_view(
+        shipments_df, commodities_df, markets_df, sensor_df, risk_df=risk_df
+    )
 
     # ------------------------------------------------------------------
     # Summary KPIs
@@ -101,19 +86,30 @@ def render():
     st.markdown("<br>", unsafe_allow_html=True)
 
     # ------------------------------------------------------------------
-    # Alert Box for Delayed and High-Risk Shipments
+    # Alert Box for Delayed, Overdue, and High-Spoilage-Risk Shipments
     # ------------------------------------------------------------------
-    critical_consignments = display_df[display_df["shipment_status"].isin(["At Risk", "Delayed"])]
+    critical_consignments = display_df[
+        display_df["shipment_status"].isin(["At Risk", "Delayed"])
+        | display_df["risk_level"].isin(["Critical", "High"])
+        | (display_df["delay_days"] > 0)
+    ].sort_values("risk_score", ascending=False)
     if not critical_consignments.empty:
-        with st.expander(f"⚠️ Action Required: {len(critical_consignments)} Delayed or High-Risk Consignments", expanded=False):
+        high_spoil_cnt = int(critical_consignments["risk_level"].isin(["Critical", "High"]).sum())
+        overdue_cnt = int((critical_consignments["delay_days"] > 0).sum())
+        with st.expander(
+            f"⚠️ Action Required: {len(critical_consignments):,} Delayed / High-Risk Consignments "
+            f"({high_spoil_cnt} High Spoilage Risk • {overdue_cnt} Schedule Overdue)",
+            expanded=False,
+        ):
             st.markdown(
-                f"The following {len(critical_consignments)} shipments have been identified as **Delayed** or **At Risk** "
-                "due to environmental excursions or transit bottlenecks. Immediate rerouting or cold-chain inspection is advised."
+                f"The following {len(critical_consignments):,} simulated shipments are flagged as **Delayed**, **Schedule Overdue**, "
+                "or **High/Critical Spoilage Risk** based on project-defined telemetry and date rules."
             )
             st.dataframe(
                 critical_consignments[[
                     "shipment_id", "container_id", "commodity", "source_market",
-                    "destination_market", "shipment_status", "risk_level",
+                    "destination_market", "shipment_status", "schedule_status",
+                    "risk_level", "risk_score", "sensor_condition_summary",
                     "estimated_remaining_shelf_life", "departure_date"
                 ]].rename(columns={
                     "shipment_id": "Shipment ID",
@@ -122,12 +118,15 @@ def render():
                     "source_market": "Origin",
                     "destination_market": "Destination",
                     "shipment_status": "Status",
+                    "schedule_status": "Schedule",
                     "risk_level": "Risk Tier",
+                    "risk_score": "Risk Score",
+                    "sensor_condition_summary": "Sensor Condition",
                     "estimated_remaining_shelf_life": "Shelf Life (Days)",
                     "departure_date": "Departure"
                 }),
                 width="stretch",
-                height=180
+                height=210
             )
 
     # ------------------------------------------------------------------
@@ -181,12 +180,12 @@ def render():
         all_risks = ["All", "Critical", "High", "Moderate", "Low"]
         risk_filter = st.selectbox("Risk Level", all_risks, index=0, key="shipment_risk_filter")
 
-    # Date range filter row
+    # Date range & sorting controls row
     min_dep = display_df["departure_date_dt"].min()
     max_dep = display_df["departure_date_dt"].max()
-    if pd.notna(min_dep) and pd.notna(max_dep):
-        date_c1, _ = st.columns([1.5, 2.5])
-        with date_c1:
+    s_c1, s_c2, s_c3 = st.columns([1.5, 1.3, 1.2])
+    with s_c1:
+        if pd.notna(min_dep) and pd.notna(max_dep):
             shipment_date_range = st.date_input(
                 "Departure Date Range",
                 value=(min_dep.date(), max_dep.date()),
@@ -194,8 +193,29 @@ def render():
                 max_value=max_dep.date(),
                 key="shipment_date_filter"
             )
-    else:
-        shipment_date_range = None
+        else:
+            shipment_date_range = None
+    with s_c2:
+        sort_by_label = st.selectbox(
+            "Sort Consignments By",
+            [
+                "Risk Score",
+                "Departure Date",
+                "Expected Arrival",
+                "Distance (km)",
+                "Quantity (kg)",
+                "Remaining Shelf Life",
+            ],
+            index=0,
+            key="shipment_sort_by",
+        )
+    with s_c3:
+        sort_order = st.selectbox(
+            "Sort Order",
+            ["Descending (Highest / Newest)", "Ascending (Lowest / Oldest)"],
+            index=0,
+            key="shipment_sort_order",
+        )
 
     # Apply all filters
     filtered_table = display_df.copy()
@@ -235,14 +255,27 @@ def render():
         st.warning("⚠️ No shipments match your search and filter criteria. Please broaden your selection.")
         return
 
+    sort_col_map = {
+        "Risk Score": "risk_score",
+        "Departure Date": "departure_date_dt",
+        "Expected Arrival": "expected_arrival_dt",
+        "Distance (km)": "distance_km",
+        "Quantity (kg)": "quantity_kg",
+        "Remaining Shelf Life": "estimated_remaining_shelf_life",
+    }
+    sort_col = sort_col_map.get(sort_by_label, "risk_score")
+    is_asc = sort_order.startswith("Ascending")
+    filtered_table = filtered_table.sort_values(by=sort_col, ascending=is_asc, na_position="last")
+
     # Complete Required Columns per Specification:
     # Shipment ID, Commodity, Source market, Destination market, Shipment date,
-    # Quantity, Distance, Transport cost, Shipment status, Remaining shelf life
+    # Quantity, Distance, Transport cost, Shipment status, Schedule, Sensor Condition, Remaining shelf life
     table_view = filtered_table[[
         "shipment_id", "container_id", "commodity", "source_market",
         "destination_market", "departure_date", "expected_arrival_date",
         "quantity_kg", "distance_km", "transport_cost",
-        "shipment_status", "estimated_remaining_shelf_life", "risk_level"
+        "shipment_status", "schedule_status", "sensor_condition_summary",
+        "estimated_remaining_shelf_life", "risk_level", "risk_score"
     ]].copy()
 
     table_view["quantity_kg"] = table_view["quantity_kg"].apply(lambda q: f"{q:,.0f} kg")
@@ -256,14 +289,17 @@ def render():
         "commodity": "Commodity",
         "source_market": "Source Market",
         "destination_market": "Destination Market",
-        "departure_date": "Shipment Date",
-        "expected_arrival_date": "Expected Arrival",
+        "departure_date": "Dispatch Date",
+        "expected_arrival_date": "Expected Delivery",
         "quantity_kg": "Quantity",
         "distance_km": "Distance",
         "transport_cost": "Transport Cost",
         "shipment_status": "Shipment Status",
+        "schedule_status": "Schedule Status",
+        "sensor_condition_summary": "Sensor Condition",
         "estimated_remaining_shelf_life": "Remaining Shelf Life",
-        "risk_level": "Risk Level"
+        "risk_level": "Risk Level",
+        "risk_score": "Risk Score"
     })
 
     st.dataframe(table_display, width="stretch", height=300)
@@ -301,11 +337,11 @@ def render():
             st.markdown(f"**Transportation Cost:** {format_currency(ship_row['transport_cost'])}")
         with info_c3:
             st.markdown(f"**Status:** {get_status_badge(ship_row['shipment_status'])}", unsafe_allow_html=True)
-            st.markdown(f"**Shipment Date:** {ship_row['departure_date']}")
-            st.markdown(f"**Expected Arrival:** {ship_row['expected_arrival_date']}")
+            st.markdown(f"**Schedule:** `{ship_row['schedule_status']}` ({ship_row['expected_transit_days']}d planned)")
+            st.markdown(f"**Dispatch / Expected:** {ship_row['departure_date']} &rarr; {ship_row['expected_arrival_date']}")
+            st.markdown(f"**Sensor Condition:** `{ship_row['sensor_condition_summary']}`")
             if ship_risk is not None:
-                st.markdown(f"**Remaining Shelf Life:** `{ship_risk['estimated_remaining_shelf_life']} days`")
-                st.markdown(f"**Estimated Quality:** `{ship_risk['estimated_quality']}%` (Initial: {ship_risk['initial_quality']}%)")
+                st.markdown(f"**Spoilage Risk:** `{ship_risk['risk_score']} / 100 ({ship_risk['risk_category']})` • Shelf Life: `{ship_risk['estimated_remaining_shelf_life']} days`")
             else:
                 st.markdown(f"**Remaining Shelf Life:** `{ship_row.get('estimated_remaining_shelf_life', 7.0):.1f} days`")
 
