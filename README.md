@@ -55,14 +55,14 @@ The application is structured into eight modules using Streamlit's multipage nav
 
 | # | Application Module | Primary Features & Analytics |
 |:---|:---|:---|
-| **1** | **Executive Dashboard** | 6 dynamic KPI metric cards (Total Shipments, Active Fleet, Commodities, Avg Price, High-Risk Consignments, Telemetry Readings), multi-factor sidebar filters (Date Range, State, Commodity, Market, Status), and high-level Plotly/PyDeck fleet visualizations. |
-| **2** | **Shipment Monitoring** | Live freight tracking registry, searchable consignment table with individual container histories, alert notifications for delayed/at-risk cargo, fleet logistics performance analytics (completion rates, delay ratios, unit costs), and 3D PyDeck GIS spatial routing maps. |
-| **3** | **IoT Sensor Analytics** | Interactive reefer streaming telemetry simulator (Start/Pause/Reset controls), packet inspector, thermal/moisture histograms, and Unsupervised Isolation Forest machine learning anomaly classification. |
+| **1** | **Executive Dashboard** | 8 dynamic KPI cards (Total Shipments, Active Fleet, Avg Spoilage Risk, Potential Arbitrage, Avg Price, High-Risk Shipments, Commodities, IoT Readings), time-based period comparisons, multi-factor sidebar filters, and Plotly/PyDeck fleet visualizations. |
+| **2** | **Shipment Monitoring** | Live freight tracking registry with sorting controls, schedule delay detection, per-shipment sensor condition summaries, high-spoilage-risk highlights, fleet logistics performance analytics, and 3D PyDeck GIS routing maps. |
+| **3** | **IoT Sensor Analytics** | Interactive reefer streaming simulator, Min/Avg/Max telemetry summaries, project-defined threshold excursion detector (with `shipment_id` alerts), multi-shipment trend comparison, and Isolation Forest ML anomaly detection. |
 | **4** | **Commodity Analytics** | APMC mandi modal price distributions (₹/kg), minimum/maximum/modal rate spreads, arrival volume metrics (kg/MT), supply vs. demand balance ratios, and Holt's linear trend forecasting with 95% confidence intervals. |
-| **5** | **Weather Analytics** | Internal shipping container micro-climate telemetry, environmental safety boundary controls, temperature vs. humidity psychrometric profiles, kinetic vibration distributions, and correlation with consignment shipment status. |
-| **6** | **Spoilage Risk Analysis** | Transparent heuristic biological stress model ($0–100$), multi-factor exposure breakdowns (temperature excursion, moisture stress, vibration shock), contributing stressor decomposition, shelf-life depletion boxplots, and operational action prescriptions. |
-| **7** | **Market Arbitrage Analysis** | Spatial price arbitrage algorithms, margin waterfall decomposition, detour transport & terminal handling cost deductions (strictly non-overlapping), and automated top rerouting recommendation matrix for at-risk consignments. |
-| **8** | **Reports and Data Management** | SQLite database diagnostic health checks, data quality and referential integrity audit matrices, multi-format bulk exports (ReportLab PDF, Excel .xlsx, ZIP archive, CSVs), and configurable database reset slider. |
+| **5** | **Weather Analytics** | Internal shipping container micro-climate telemetry, configurable project-assumption safety boundaries, Min/Avg/Max summaries, temperature vs. humidity profiles, and correlation with shipment status. |
+| **6** | **Spoilage Risk Analysis** | Transparent heuristic biological stress model ($0–100$), per-shipment contributing factor breakdowns, priority attention alerts, stressor decomposition charts, and operational action prescriptions. |
+| **7** | **Market Arbitrage Analysis** | Spatial price arbitrage algorithms, net benefit & Net Margin (%) calculations, margin waterfall decomposition, non-overlapping cost deductions, and automated rerouting recommendation matrix. |
+| **8** | **Reports and Data Management** | SQLite diagnostic health checks, CSV upload & validation, 5 filtered analytical report generators, multi-format bulk exports (ReportLab PDF, Excel .xlsx, ZIP, CSV), and configurable DB reset slider. |
 
 ---
 
@@ -161,7 +161,7 @@ atmosync/
 │   ├── test_backend_reliability.py     # Caching, duplicate-safe import & CSV upload validation (5 tests)
 │   ├── test_data_generator.py          # Synthetic dataset volume, linkage, and range tests (13 tests)
 │   ├── test_data_validation.py         # Data quality, temporal ordering, and cross-table tests (5 tests)
-│   ├── test_advanced_analytics.py      # Performance metrics, spoilage breakdown, and arbitrage tests (5 tests)
+│   ├── test_advanced_analytics.py      # Performance metrics, spoilage breakdown, sensor & arbitrage tests (8 tests)
 │   ├── test_exports.py                 # Filtered reports, PDF, Excel, and ZIP export tests (9 tests)
 │   ├── test_engines_and_config.py      # Controlled risk/arbitrage math & config security tests (5 tests)
 │   └── test_app_integration.py         # End-to-end Streamlit AppTest across all 8 modules (11 tests)
@@ -252,23 +252,26 @@ pytest tests/test_exports.py
 pytest tests/test_app_integration.py
 ```
 
-**Verification Results (64 Passing Automated Tests):**
+**Verification Results (67 Passing Automated Tests):**
 - **Database Architecture Tests (`tests/test_database.py`):** 11 tests verifying schema creation, foreign key constraints, table queries, and transaction rollbacks.
 - **Backend Reliability & CSV Import Tests (`tests/test_backend_reliability.py`):** 5 tests verifying table caching/invalidation, schema-preserving replace, duplicate-safe upserts, and malformed CSV validation.
 - **Data Generator Tests (`tests/test_data_generator.py`):** 13 tests validating deterministic generation, non-null primary keys, commodity price constraints ($P_{\min} \le P_{\text{modal}} \le P_{\max}$), and container-telemetry links.
 - **Data Validation Tests (`tests/test_data_validation.py`):** 5 tests verifying null imputation, duplicate key removal, temporal date consistency (`departure <= arrival`), numeric bounds, and cross-table relationships.
 - **Controlled Risk, Arbitrage & Config Tests (`tests/test_engines_and_config.py`):** 5 tests verifying controlled spoilage risk tiers, empty dataset handling, non-overlapping arbitrage math, `.env` loading, and error sanitization.
-- **Advanced Analytics Tests (`tests/test_advanced_analytics.py`):** 5 tests verifying logistics performance rates, spoilage stress factor breakdowns, weather-shipment correlation, and arbitrage math integrity.
+- **Advanced Analytics Tests (`tests/test_advanced_analytics.py`):** 8 tests verifying logistics performance rates, shipment delay/sensor enrichment, sensor Min/Avg/Max & threshold excursions, spoilage stress factor breakdowns, weather-shipment correlation, and arbitrage math integrity.
 - **Report Generation & Export Pipelines (`tests/test_exports.py`):** 9 tests verifying all 5 filtered report types, empty filter states, ZIP archive creation, OpenPyXL workbooks with metadata, and ReportLab PDF compilation.
 - **Streamlit App Integration (`tests/test_app_integration.py`):** 11 end-to-end `AppTest` checks verifying `app.py`, all 8 page modules, and interactive filter updates render with zero runtime exceptions.
 - **Static Syntax & AST Parsing:** Automated AST traversal confirming 100% syntax compliance across all Python modules with zero import warnings.
 
 ---
 
-## ⚖️ 10. Academic & Synthetic Data Governance Disclaimers
+## ⚖️ 10. Dataset Description & Academic Disclaimers
+
+### Synthetic Relational Dataset Overview
+The SQLite database (`database/atmosync.db`) stores **9,500+ linked synthetic records** across 7 core tables (`commodities`, `markets`, `market_prices`, `shipments`, `sensor_readings`, `arbitrage_opportunities`, `alerts`), all tagged with `is_synthetic = 1` for full provenance transparency.
 
 > **IMPORTANT ACADEMIC DEMONSTRATION NOTICE:**  
 > **AtmoSync** is an academic research demonstration platform developed for advanced data analytics and data engineering studies. All agricultural prices, APMC market arrivals, reefer sensor readings, biological degradation indices, and spatial arbitrage margins are programmatically synthesized demonstration records generated using pseudo-random seeds.  
 >  
-> - Spoilage risk scores are calculated using project-defined heuristic rules and do not constitute scientifically validated biological prediction models.  
+> - Spoilage risk scores and environmental alert thresholds are project-defined heuristic assumptions and do not constitute scientifically validated biological prediction models or industrial safety standards.  
 > - Financial arbitrage calculations represent operational simulations and must not be interpreted as financial or trading recommendations.
