@@ -100,13 +100,40 @@ st.markdown("""
         border-radius: 8px;
     }
 
-    /* Main content area cards */
+    /* Main content area cards & high-contrast dark text */
+    section[data-testid="stMain"],
+    section[data-testid="stMain"] [data-testid="stMarkdownContainer"] p,
+    section[data-testid="stMain"] [data-testid="stMarkdownContainer"] li,
+    section[data-testid="stMain"] [data-testid="stCaptionContainer"],
+    section[data-testid="stMain"] label,
+    section[data-testid="stMain"] [data-testid="stExpander"] summary {
+        color: #0F172A !important;
+    }
+
     div[data-testid="stMetric"] {
-        background-color: #FFFFFF;
+        background-color: #FFFFFF !important;
         border: 1px solid #E2E8F0;
         border-radius: 10px;
         padding: 12px;
         box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+
+    div[data-testid="stMetric"] [data-testid="stMetricLabel"],
+    div[data-testid="stMetric"] [data-testid="stMetricLabel"] * {
+        color: #1E293B !important;
+        font-weight: 600 !important;
+    }
+
+    div[data-testid="stMetric"] [data-testid="stMetricValue"],
+    div[data-testid="stMetric"] [data-testid="stMetricValue"] * {
+        color: #000000 !important;
+    }
+
+    section[data-testid="stMain"] .disclaimer-banner {
+        color: #FFFFFF !important;
+    }
+    section[data-testid="stMain"] .disclaimer-banner strong {
+        color: #2DD4BF !important;
     }
 
     /* Expander styling in sidebar */
