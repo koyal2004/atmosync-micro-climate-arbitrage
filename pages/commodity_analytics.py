@@ -16,6 +16,7 @@ from database.database import load_table
 from utils.helpers import render_kpi_card, format_currency, format_quantity
 from utils.charts import create_bar_chart, create_line_chart, THEME_LAYOUT
 from modules.forecasting import forecast_commodity_price
+from modules.analytics import compute_commodity_price_intelligence
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -356,6 +357,75 @@ def render():
         )
         fig_dist.update_layout(**THEME_LAYOUT)
         st.plotly_chart(fig_dist, width="stretch")
+
+    # ------------------------------------------------------------------
+    # Commodity Performance Summary, Variation & Simulated % Change
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("📋 Commodity Price Variation & Performance Summary (Simulated)")
+    st.caption(
+        "Compares earliest vs. latest observed modal prices within the selected date window. "
+        "All percentage changes and volatility metrics reflect synthetic dataset records."
+    )
+
+    perf_intel_df = compute_commodity_price_intelligence(filtered_prices)
+    if not perf_intel_df.empty:
+        gainers = perf_intel_df[perf_intel_df["pct_change"] > 0].sort_values("pct_change", ascending=False)
+        losers = perf_intel_df[perf_intel_df["pct_change"] < 0].sort_values("pct_change", ascending=True)
+
+        p_col1, p_col2, p_col3 = st.columns(3)
+        with p_col1:
+            if not gainers.empty:
+                top_g = gainers.iloc[0]
+                st.metric("Top Simulated Price Increase", f"{top_g['commodity_name']}", f"{top_g['pct_change']:+.2f}% (Avg ₹{top_g['avg_modal_price']:.2f}/kg)")
+            else:
+                st.metric("Top Simulated Price Increase", "None", "0.00% change")
+        with p_col2:
+            if not losers.empty:
+                top_l = losers.iloc[0]
+                st.metric("Top Simulated Price Decrease", f"{top_l['commodity_name']}", f"{top_l['pct_change']:+.2f}% (Avg ₹{top_l['avg_modal_price']:.2f}/kg)", delta_color="inverse")
+            else:
+                st.metric("Top Simulated Price Decrease", "None", "0.00% change")
+        with p_col3:
+            most_var = perf_intel_df.sort_values("cv_pct", ascending=False).iloc[0]
+            st.metric("Highest Price Volatility (CV %)", f"{most_var['commodity_name']}", f"CV: {most_var['cv_pct']:.1f}% (Spread ₹{most_var['price_spread']:.2f})")
+
+        # Bar chart of Simulated Price Change (%) by Commodity
+        fig_pct = px.bar(
+            perf_intel_df.sort_values("pct_change", ascending=False).head(15),
+            x="commodity_name",
+            y="pct_change",
+            color="pct_change",
+            color_continuous_scale=["#DC2626", "#94A3B8", "#16A34A"],
+            title="10. Simulated Period Price Change (%) by Commodity (Earliest vs. Latest Date)",
+            labels={"commodity_name": "Commodity", "pct_change": "Price Change (%)"},
+        )
+        fig_pct.update_layout(**THEME_LAYOUT)
+        st.plotly_chart(fig_pct, width="stretch")
+
+        st.dataframe(
+            perf_intel_df[[
+                "commodity_name", "category", "observations",
+                "min_price", "avg_modal_price", "max_price",
+                "price_spread", "cv_pct", "pct_change", "trend_direction", "arrivals_mt"
+            ]].rename(columns={
+                "commodity_name": "Commodity",
+                "category": "Category",
+                "observations": "Records",
+                "min_price": "Min Price (₹/kg)",
+                "avg_modal_price": "Avg Modal (₹/kg)",
+                "max_price": "Max Price (₹/kg)",
+                "price_spread": "Spread (₹/kg)",
+                "cv_pct": "Volatility CV (%)",
+                "pct_change": "Period Change (%)",
+                "trend_direction": "Simulated Trend",
+                "arrivals_mt": "Arrivals (MT)"
+            }),
+            width="stretch",
+            height=260,
+        )
+    else:
+        st.info("Insufficient price records to compute commodity variation summary.")
 
     # ------------------------------------------------------------------
     # Row 5: AI Price Forecast Projections

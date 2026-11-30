@@ -16,6 +16,7 @@ from modules.analytics import (
     enrich_shipments_operational_view,
     compute_sensor_statistical_summary,
     detect_project_threshold_excursions,
+    compute_commodity_price_intelligence,
     generate_automated_insights
 )
 from modules.risk_engine import calculate_shipment_risk
@@ -233,3 +234,32 @@ def test_sensor_statistical_summary_and_excursions():
     assert "High Temp" in excursions.iloc[0]["excursion_reason"]
     assert "High Humidity" in excursions.iloc[0]["excursion_reason"]
     assert "High Vibration" in excursions.iloc[0]["excursion_reason"]
+
+
+def test_commodity_price_intelligence_controlled():
+    assert compute_commodity_price_intelligence(pd.DataFrame()).empty
+
+    sample_prices = pd.DataFrame([
+        {"commodity_name": "Tomato", "category": "Vegetable", "date": "2026-11-01", "minimum_price": 20.0, "modal_price": 25.0, "maximum_price": 30.0, "arrival_quantity": 2000.0},
+        {"commodity_name": "Tomato", "category": "Vegetable", "date": "2026-11-10", "minimum_price": 30.0, "modal_price": 35.0, "maximum_price": 40.0, "arrival_quantity": 3000.0},
+        {"commodity_name": "Onion", "category": "Vegetable", "date": "2026-11-01", "minimum_price": 40.0, "modal_price": 50.0, "maximum_price": 60.0, "arrival_quantity": 1000.0},
+        {"commodity_name": "Onion", "category": "Vegetable", "date": "2026-11-10", "minimum_price": 30.0, "modal_price": 40.0, "maximum_price": 45.0, "arrival_quantity": 1500.0},
+        {"commodity_name": "Onion", "category": "Vegetable", "date": "2026-11-12", "minimum_price": None, "modal_price": "invalid", "maximum_price": None, "arrival_quantity": 500.0},
+    ])
+
+    intel = compute_commodity_price_intelligence(sample_prices)
+    assert len(intel) == 2
+
+    tom = intel[intel["commodity_name"] == "Tomato"].iloc[0]
+    oni = intel[intel["commodity_name"] == "Onion"].iloc[0]
+
+    assert tom["min_price"] == 20.0
+    assert tom["max_price"] == 40.0
+    assert tom["avg_modal_price"] == 30.0
+    assert tom["pct_change"] == 40.0  # (35 - 25) / 25 * 100
+    assert "Increase" in tom["trend_direction"]
+    assert tom["arrivals_mt"] == 5.0
+
+    assert oni["pct_change"] == -20.0  # (40 - 50) / 50 * 100
+    assert "Decrease" in oni["trend_direction"]
+    assert oni["observations"] == 2  # Invalid modal_price row safely dropped

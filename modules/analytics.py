@@ -552,4 +552,73 @@ def detect_project_threshold_excursions(
     return flagged
 
 
+def compute_commodity_price_intelligence(prices_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Compute per-commodity price statistics, variation (CV %), and period percentage change
+    comparing earliest vs. latest available date averages in the filtered dataset.
+    Safely handles missing or non-numeric prices and single-date slices.
+    """
+    if prices_df is None or prices_df.empty:
+        return pd.DataFrame()
+
+    df = prices_df.copy()
+    for col in ["minimum_price", "modal_price", "maximum_price", "arrival_quantity"]:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    df = df.dropna(subset=["modal_price"])
+    if df.empty or "commodity_name" not in df.columns:
+        return pd.DataFrame()
+
+    df["_date_dt"] = pd.to_datetime(df.get("date"), errors="coerce")
+
+    rows = []
+    for comm_name, grp in df.groupby("commodity_name"):
+        min_p = float(grp["minimum_price"].min()) if "minimum_price" in grp.columns and grp["minimum_price"].notna().any() else float(grp["modal_price"].min())
+        max_p = float(grp["maximum_price"].max()) if "maximum_price" in grp.columns and grp["maximum_price"].notna().any() else float(grp["modal_price"].max())
+        avg_p = float(grp["modal_price"].mean())
+        std_p = float(grp["modal_price"].std()) if len(grp) > 1 else 0.0
+        if pd.isna(std_p):
+            std_p = 0.0
+        cv_pct = round((std_p / max(0.01, avg_p)) * 100.0, 2)
+        arrivals_mt = round(float(grp["arrival_quantity"].sum()) / 1000.0, 2) if "arrival_quantity" in grp.columns else 0.0
+        cat = str(grp["category"].dropna().iloc[0]) if "category" in grp.columns and not grp["category"].dropna().empty else "Produce"
+
+        # Earliest vs. Latest date mean modal price for percentage change
+        valid_dated = grp.dropna(subset=["_date_dt"]).sort_values("_date_dt")
+        pct_change = 0.0
+        if not valid_dated.empty and valid_dated["_date_dt"].nunique() >= 2:
+            first_dt = valid_dated["_date_dt"].min()
+            last_dt = valid_dated["_date_dt"].max()
+            early_mean = float(valid_dated[valid_dated["_date_dt"] == first_dt]["modal_price"].mean())
+            late_mean = float(valid_dated[valid_dated["_date_dt"] == last_dt]["modal_price"].mean())
+            if early_mean > 0:
+                pct_change = round(((late_mean - early_mean) / early_mean) * 100.0, 2)
+
+        if pct_change > 0.5:
+            trend = "▲ Increase (Simulated)"
+        elif pct_change < -0.5:
+            trend = "▼ Decrease (Simulated)"
+        else:
+            trend = "▬ Stable (Simulated)"
+
+        rows.append({
+            "commodity_name": comm_name,
+            "category": cat,
+            "observations": int(len(grp)),
+            "min_price": round(min_p, 2),
+            "avg_modal_price": round(avg_p, 2),
+            "max_price": round(max_p, 2),
+            "price_spread": round(max_p - min_p, 2),
+            "std_dev": round(std_p, 2),
+            "cv_pct": cv_pct,
+            "pct_change": pct_change,
+            "trend_direction": trend,
+            "arrivals_mt": arrivals_mt,
+        })
+
+    return pd.DataFrame(rows).sort_values("avg_modal_price", ascending=False).reset_index(drop=True)
+
+
+
 
