@@ -171,6 +171,16 @@ def render():
         | **75 – 100** | **Critical** | Severe excursion; immediate dynamic reroute to nearest mandi. |
         """)
 
+    with st.expander("⚠️ Model Scope, Evaluation & Limitations (Non-Production Academic Notice)", expanded=False):
+        st.markdown(
+            """
+            - **Model Type:** Transparent **rule-based parametric heuristic** (not a supervised ML classifier trained on labelled laboratory spoilage outcomes).
+            - **Why Classification Metrics Are Not Shown:** Because no real-world ground-truth biochemical spoilage labels exist in the synthetic dataset, supervised accuracy/precision/recall/F1 metrics are intentionally omitted rather than fabricated.
+            - **Verification Method:** Formula logic, tier boundaries (`0–24`, `25–49`, `50–74`, `75–100`), missing-sensor fallbacks, and explanation consistency are verified via controlled unit tests.
+            - **Key Limitations:** Assumes constant average highway speed (`420 km/day`), uses synthetic telemetry, and is **not scientifically validated or production-ready** for commercial cold-chain certification.
+            """
+        )
+
     # ------------------------------------------------------------------
     # Spoilage Visualizations Suite (Plotly Charts)
     # ------------------------------------------------------------------
@@ -325,6 +335,31 @@ def render():
                 width="stretch",
                 height=240
             )
+
+    # ------------------------------------------------------------------
+    # Shipment-Level Risk Explainability Inspector
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("🔍 Shipment-Level Risk Score Explainability Inspector")
+    st.caption("Select any shipment to inspect the exact rule-based score breakdown and plain-English explanation.")
+
+    inspect_ids = filtered_risk.sort_values("risk_score", ascending=False)["shipment_id"].tolist()
+    sel_risk_ship = st.selectbox("Select Shipment ID to Explain:", inspect_ids, index=0, key="spoil_explain_ship")
+    if sel_risk_ship:
+        s_row = filtered_risk[filtered_risk["shipment_id"] == sel_risk_ship].iloc[0]
+        ex_c1, ex_c2, ex_c3, ex_c4, ex_c5 = st.columns(5)
+        with ex_c1:
+            st.metric("Temperature Score", f"{s_row['temperature_score']} / 50", f"Avg {s_row['average_temperature']}°C")
+        with ex_c2:
+            st.metric("Humidity Score", f"{s_row['humidity_score']} / 25", f"Avg {s_row['average_humidity']}%")
+        with ex_c3:
+            st.metric("Vibration Score", f"{s_row['vibration_score']} / 15", f"Avg {s_row['average_vibration']}g")
+        with ex_c4:
+            st.metric("Sensitivity Weight", f"{s_row['sensitivity_weight']}x", f"{s_row['sensitivity_level']} tier")
+        with ex_c5:
+            st.metric("Composite Risk", f"{s_row['risk_score']} / 100", f"{s_row['risk_category']} tier")
+
+        st.info(f"**Calculation Explanation:** {s_row['risk_explanation']}\n\n**Recommended Action:** {s_row['recommended_action']}")
 
     # ------------------------------------------------------------------
     # Spoilage Risk Registry Table (Full Specification Display)

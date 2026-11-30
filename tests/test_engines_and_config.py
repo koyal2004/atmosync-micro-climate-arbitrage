@@ -132,6 +132,48 @@ def test_risk_engine_controlled_low_vs_critical(controlled_commodities):
     assert summary["low"] >= 2
 
 
+def test_risk_category_boundaries_and_explanation_consistency():
+    """Verify exact tier boundaries (Low <25, Moderate 25-49.9, High 50-74.9, Critical >=75) and explanation match."""
+    comms = pd.DataFrame([{
+        "commodity_id": "COM-MOD",
+        "commodity_name": "Mango",
+        "category": "Fruit",
+        "base_price_per_kg": 60.0,
+        "optimal_temperature": 12.0,
+        "minimum_temperature": 10.0,
+        "maximum_temperature": 14.0,
+        "optimal_humidity": 85.0,
+        "maximum_humidity": 90.0,
+        "estimated_shelf_life_days": 14,
+        "sensitivity_level": "Moderate",  # weight = 1.0
+    }])
+
+    # 4 controlled shipments targeting Low, Moderate, High, Critical tiers
+    ships = pd.DataFrame([
+        {"shipment_id": "S-LOW", "container_id": "C1", "commodity_id": "COM-MOD", "source_market_id": "M1", "destination_market_id": "M2", "distance_km": 420.0, "quantity_kg": 1000.0, "shipment_status": "In Transit", "initial_quality_percentage": 98.0},
+        {"shipment_id": "S-MOD", "container_id": "C2", "commodity_id": "COM-MOD", "source_market_id": "M1", "destination_market_id": "M2", "distance_km": 420.0, "quantity_kg": 1000.0, "shipment_status": "In Transit", "initial_quality_percentage": 98.0},
+        {"shipment_id": "S-HIGH", "container_id": "C3", "commodity_id": "COM-MOD", "source_market_id": "M1", "destination_market_id": "M2", "distance_km": 420.0, "quantity_kg": 1000.0, "shipment_status": "In Transit", "initial_quality_percentage": 98.0},
+        {"shipment_id": "S-CRIT", "container_id": "C4", "commodity_id": "COM-MOD", "source_market_id": "M1", "destination_market_id": "M2", "distance_km": 1680.0, "quantity_kg": 1000.0, "shipment_status": "In Transit", "initial_quality_percentage": 98.0},
+    ])
+    sensors = pd.DataFrame([
+        {"shipment_id": "S-LOW", "temperature": 12.0, "humidity": 85.0, "vibration": 0.8},     # 0 dev -> Low
+        {"shipment_id": "S-MOD", "temperature": 18.0, "humidity": 95.0, "vibration": 2.0},     # ~34 pts -> Moderate
+        {"shipment_id": "S-HIGH", "temperature": 21.0, "humidity": 99.0, "vibration": 3.5},    # ~68 pts -> High
+        {"shipment_id": "S-CRIT", "temperature": 26.0, "humidity": 100.0, "vibration": 5.0},   # ~80 pts -> Critical
+    ])
+
+    rdf = calculate_shipment_risk(ships, comms, sensors).set_index("shipment_id")
+    assert rdf.loc["S-LOW", "risk_category"] == "Low" and rdf.loc["S-LOW", "risk_score"] < 25.0
+    assert rdf.loc["S-MOD", "risk_category"] == "Moderate" and 25.0 <= rdf.loc["S-MOD", "risk_score"] < 50.0
+    assert rdf.loc["S-HIGH", "risk_category"] == "High" and 50.0 <= rdf.loc["S-HIGH", "risk_score"] < 75.0
+    assert rdf.loc["S-CRIT", "risk_category"] == "Critical" and rdf.loc["S-CRIT", "risk_score"] >= 75.0
+
+    for sid, row in rdf.iterrows():
+        assert f"{row['risk_score']:.1f}/100" in row["risk_explanation"]
+        assert f"({row['risk_category']} tier)" in row["risk_explanation"]
+        assert f"{row['sensitivity_weight']:.2f}x" in row["risk_explanation"]
+
+
 def test_recommended_action_tiers():
     assert "Reroute" in get_recommended_action("Critical", 40.0, 5.0, 2.0)
     assert "ventilation" in get_recommended_action("Critical", 5.0, 25.0, 2.0).lower()

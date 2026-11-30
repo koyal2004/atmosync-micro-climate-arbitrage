@@ -166,12 +166,22 @@ def calculate_shipment_risk(
             primary_factor = "Nominal"
             factors_summary = f"Nominal envelope (Sens: {sens} {weight:.2f}x)"
 
+        at_risk_note = " Includes project 'At Risk' status floor." if ship["shipment_status"] == "At Risk" else ""
+        risk_explanation = (
+            f"Temp deviation {total_t_dev:.1f}°C over {transit_days:.1f}d -> {temp_score:.1f} pts; "
+            f"Humidity excess {h_dev:.1f}% -> {hum_score:.1f} pts; "
+            f"Vibration {avg_vibe:.2f}g -> {vibe_score:.1f} pts; "
+            f"scaled by {weight:.2f}x ({sens} sensitivity) = {risk_score:.1f}/100 ({category} tier).{at_risk_note}"
+        )
+
         results.append({
             "shipment_id": s_id,
             "container_id": ship["container_id"],
             "commodity_id": c_id,
             "commodity_name": meta["commodity_name"],
             "sensitivity_level": sens,
+            "sensitivity_weight": round(weight, 2),
+            "temp_deviation_c": round(total_t_dev, 2),
             "shipment_status": ship["shipment_status"],
             "current_temperature": round(last_temp, 1),
             "current_humidity": round(last_hum, 1),
@@ -186,6 +196,7 @@ def calculate_shipment_risk(
             "vibration_exposure": f"{round(vibe_score, 1)} pts ({round(avg_vibe, 2)}g)",
             "primary_contributing_factor": primary_factor,
             "contributing_factors_summary": factors_summary,
+            "risk_explanation": risk_explanation,
             "risk_score": risk_score,
             "risk_category": category,
             "recommended_action": recommended_action,
