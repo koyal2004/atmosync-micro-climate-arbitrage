@@ -100,14 +100,30 @@ st.markdown("""
         border-radius: 8px;
     }
 
-    /* Main content area cards & high-contrast dark text */
+    /* Main content area cards & high-contrast black text */
     section[data-testid="stMain"],
-    section[data-testid="stMain"] [data-testid="stMarkdownContainer"] p,
-    section[data-testid="stMain"] [data-testid="stMarkdownContainer"] li,
-    section[data-testid="stMain"] [data-testid="stCaptionContainer"],
+    section[data-testid="stMain"] h1,
+    section[data-testid="stMain"] h2,
+    section[data-testid="stMain"] h3,
+    section[data-testid="stMain"] h4,
+    section[data-testid="stMain"] h5,
+    section[data-testid="stMain"] h6,
+    section[data-testid="stMain"] p,
+    section[data-testid="stMain"] span,
+    section[data-testid="stMain"] li,
     section[data-testid="stMain"] label,
-    section[data-testid="stMain"] [data-testid="stExpander"] summary {
-        color: #0F172A !important;
+    section[data-testid="stMain"] [data-testid="stCaptionContainer"],
+    section[data-testid="stMain"] [data-testid="stExpander"] summary,
+    section[data-testid="stMain"] .stTabs [data-baseweb="tab"],
+    section[data-testid="stMain"] input,
+    section[data-testid="stMain"] [data-baseweb="select"] {
+        color: #000000 !important;
+    }
+
+    /* Preserve explicit semantic colors where needed */
+    section[data-testid="stMain"] [data-testid="stMetricDelta"] svg,
+    section[data-testid="stMain"] [data-testid="stMetricDelta"] div {
+        color: inherit !important;
     }
 
     div[data-testid="stMetric"] {
