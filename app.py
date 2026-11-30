@@ -233,24 +233,15 @@ with st.sidebar:
                 for _, alt in filtered_alerts.head(8).iterrows():
                     sev_color = "#DC2626" if alt["severity"] == "Critical" else "#F59E0B"
                     desc_text = str(alt["description"])[:90]
-                    st.markdown(
-                        f"""
-                    <div style="background:rgba(255,255,255,0.06); padding:8px;
-                                border-radius:6px; margin-bottom:6px;
-                                border-left:3px solid {sev_color};">
-                        <div style="font-size:0.75rem; font-weight:700; color:#F8FAFC;">
-                            {alt['alert_type']}
-                        </div>
-                        <div style="font-size:0.7rem; color:#CBD5E1;">
-                            {desc_text}...
-                        </div>
-                        <div style="font-size:0.65rem; color:#94A3B8; margin-top:2px;">
-                            Status: <b>{alt['status']}</b> | {alt['timestamp']}
-                        </div>
-                    </div>
-                    """,
-                        unsafe_allow_html=True,
+                    alert_html = (
+                        f'<div style="background:rgba(255,255,255,0.06); padding:8px; '
+                        f'border-radius:6px; margin-bottom:6px; border-left:3px solid {sev_color};">'
+                        f'<div style="font-size:0.75rem; font-weight:700; color:#F8FAFC;">{alt["alert_type"]}</div>'
+                        f'<div style="font-size:0.7rem; color:#CBD5E1;">{desc_text}...</div>'
+                        f'<div style="font-size:0.65rem; color:#94A3B8; margin-top:2px;">'
+                        f'Status: <b>{alt["status"]}</b> | {alt["timestamp"]}</div></div>'
                     )
+                    st.markdown(alert_html, unsafe_allow_html=True)
 
                     if alt["status"] == "New":
                         c_a, c_r = st.columns(2)
@@ -270,16 +261,13 @@ with st.sidebar:
     st.markdown("---")
 
     # Persistent Academic Disclaimer in Sidebar
-    st.markdown(
-        f"""
-    <div style="font-size:0.7rem; color:#94A3B8; line-height:1.35; padding:8px;
-                background:rgba(0,0,0,0.25); border-radius:6px;">
-        <strong style="color:#2DD4BF;">ACADEMIC DISCLAIMER:</strong><br>
-        {PERSISTENT_DISCLAIMER}
-    </div>
-    """,
-        unsafe_allow_html=True,
+    disclaimer_html = (
+        '<div style="font-size:0.7rem; color:#94A3B8; line-height:1.35; padding:8px; '
+        'background:rgba(0,0,0,0.25); border-radius:6px;">'
+        '<strong style="color:#2DD4BF;">ACADEMIC DISCLAIMER:</strong><br>'
+        f'{PERSISTENT_DISCLAIMER}</div>'
     )
+    st.markdown(disclaimer_html, unsafe_allow_html=True)
 
 # ---------------------------------------------------------------------------
 # Multipage Navigation – All Eight Modules

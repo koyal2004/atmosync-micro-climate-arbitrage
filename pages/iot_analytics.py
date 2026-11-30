@@ -291,22 +291,20 @@ def render():
     if st.session_state.sim_buffer:
         latest = st.session_state.sim_buffer[-1]
         badge = get_status_badge(latest["sensor_status"])
-        st.markdown(f"""
-        <div style="background:#FFFFFF; border:2px solid {COLORS['secondary']}; border-radius:10px; padding:15px; margin-bottom:15px; box-shadow:0 2px 4px rgba(0,0,0,0.05);">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-                <span style="font-size:1.05rem; font-weight:700; color:{COLORS['primary']};">
-                    Telemetry Stream Ingested Packet: <code>{latest['sensor_id']}</code> (Shipment: <code>{latest['shipment_id']}</code>)
-                </span>
-                {badge}
-            </div>
-            <div style="display:flex; gap:35px; margin-top:10px; flex-wrap:wrap;">
-                <div><strong>Timestamp:</strong> {latest['timestamp']}</div>
-                <div><strong>Temperature:</strong> <span style="font-size:1.15rem; font-weight:700; color:{COLORS['critical']};">{latest['temperature']:.1f} °C</span></div>
-                <div><strong>Humidity:</strong> <span style="font-size:1.15rem; font-weight:700; color:{COLORS['secondary']};">{latest['humidity']:.1f} %</span></div>
-                <div><strong>Vibration:</strong> <span style="font-size:1.15rem; font-weight:700; color:{COLORS['info']};">{latest['vibration']:.2f} g</span></div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        packet_html = (
+            f'<div style="background:#FFFFFF; border:2px solid {COLORS["secondary"]}; border-radius:10px; padding:15px; margin-bottom:15px; box-shadow:0 2px 4px rgba(0,0,0,0.05);">'
+            f'<div style="display:flex; justify-content:space-between; align-items:center;">'
+            f'<span style="font-size:1.05rem; font-weight:700; color:{COLORS["primary"]};">'
+            f'Telemetry Stream Ingested Packet: <code>{latest["sensor_id"]}</code> (Shipment: <code>{latest["shipment_id"]}</code>)'
+            f'</span>{badge}</div>'
+            f'<div style="display:flex; gap:35px; margin-top:10px; flex-wrap:wrap;">'
+            f'<div><strong>Timestamp:</strong> {latest["timestamp"]}</div>'
+            f'<div><strong>Temperature:</strong> <span style="font-size:1.15rem; font-weight:700; color:{COLORS["critical"]};">{latest["temperature"]:.1f} °C</span></div>'
+            f'<div><strong>Humidity:</strong> <span style="font-size:1.15rem; font-weight:700; color:{COLORS["secondary"]};">{latest["humidity"]:.1f} %</span></div>'
+            f'<div><strong>Vibration:</strong> <span style="font-size:1.15rem; font-weight:700; color:{COLORS["info"]};">{latest["vibration"]:.2f} g</span></div>'
+            f'</div></div>'
+        )
+        st.markdown(packet_html, unsafe_allow_html=True)
 
         if latest["sensor_status"] in ["Warning", "Critical"]:
             st.error(f"🚨 EXCURSION DETECTED: Reefer {latest['container_id']} logged status '{latest['sensor_status']}' at {latest['timestamp']}.")

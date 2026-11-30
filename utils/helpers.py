@@ -100,32 +100,15 @@ def render_kpi_card(title: str, value: str, subtext: str = "", delta: Optional[s
 
     icon_html = f'<span style="font-size: 1.4rem; opacity: 0.85;">{icon}</span>' if icon else ""
 
-    html = f"""
-    <div style="
-        background: #FFFFFF;
-        border: 1px solid #E2E8F0;
-        border-radius: 10px;
-        padding: 16px 18px;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-        margin-bottom: 12px;
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-    ">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.6px; font-weight: 700; color: #64748B;">
-                {title}
-            </span>
-            {icon_html}
-        </div>
-        <div style="font-size: 1.65rem; font-weight: 800; color: #10243A; margin: 8px 0 2px 0; letter-spacing: -0.5px;">
-            {value}
-        </div>
-        <div>
-            {delta_html}
-            <div style="font-size: 0.75rem; color: #94A3B8; margin-top: 2px;">{subtext}</div>
-        </div>
-    </div>
-    """
+    html = (
+        '<div style="background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; '
+        'padding: 16px 18px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); margin-bottom: 12px; '
+        'height: 100%; display: flex; flex-direction: column; justify-content: space-between;">'
+        '<div style="display:flex; justify-content:space-between; align-items:center;">'
+        '<span style="font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.6px; font-weight: 700; color: #64748B;">'
+        f'{title}</span>{icon_html}</div>'
+        f'<div style="font-size: 1.65rem; font-weight: 800; color: #10243A; margin: 8px 0 2px 0; letter-spacing: -0.5px;">{value}</div>'
+        f'<div>{delta_html}<div style="font-size: 0.75rem; color: #94A3B8; margin-top: 2px;">{subtext}</div></div>'
+        '</div>'
+    )
     return html
