@@ -388,3 +388,90 @@ def build_filtered_report(
         return df, summary, filter_label
 
     return pd.DataFrame(), {}, filter_label
+
+
+UNIFIED_REPORT_TYPES = [
+    "Shipment Summary",
+    "IoT Sensor Analytics",
+    "Commodity Price Analysis",
+    "Spoilage Risk Summary",
+    "Market Arbitrage Opportunities",
+]
+
+
+def build_unified_reports_bundle(
+    datasets: Dict[str, pd.DataFrame],
+    date_range: Optional[Tuple[Any, Any]] = None,
+) -> Tuple[pd.DataFrame, Dict[str, pd.DataFrame], str]:
+    """
+    Build all 5 analytical reports at once using live datasets and an optional date range.
+    Returns (overview_df, report_dfs_dict, scope_label).
+    """
+    date_desc = f"{date_range[0]} to {date_range[1]}" if (date_range and len(date_range) == 2) else "All Dates"
+    scope_label = f"Unified All-Reports Bundle | {date_desc}"
+
+    overview_rows = []
+    report_dfs: Dict[str, pd.DataFrame] = {}
+
+    for rep_type in UNIFIED_REPORT_TYPES:
+        rep_df, rep_summary, _ = build_filtered_report(
+            rep_type, datasets, date_range=date_range, category_filter="All"
+        )
+        report_dfs[rep_type] = rep_df
+        key_metric_str = " | ".join(f"{k}: {v}" for k, v in rep_summary.items())
+        overview_rows.append({
+            "Analytical Report": rep_type,
+            "Records Included": len(rep_df),
+            "Status": "Ready" if not rep_df.empty else "Empty (No Matching Records)",
+            "Key Computed Summary": key_metric_str,
+        })
+
+    overview_df = pd.DataFrame(overview_rows)
+    return overview_df, report_dfs, scope_label
+
+
+def build_unified_reports_workbook(
+    datasets: Dict[str, pd.DataFrame],
+    date_range: Optional[Tuple[Any, Any]] = None,
+    bundle: Optional[Tuple[pd.DataFrame, Dict[str, pd.DataFrame], str]] = None,
+) -> bytes:
+    """Export Reports_Overview + all 5 filtered analytical reports into one Excel workbook with metadata."""
+    overview_df, report_dfs, scope_label = (
+        bundle if bundle is not None else build_unified_reports_bundle(datasets, date_range=date_range)
+    )
+    sheets: Dict[str, pd.DataFrame] = {"Reports_Overview": overview_df}
+    for rep_type, df in report_dfs.items():
+        sheets[rep_type[:31]] = df
+    return create_excel_workbook(sheets, filter_summary=scope_label)
+
+
+def build_unified_reports_zip(
+    datasets: Dict[str, pd.DataFrame],
+    date_range: Optional[Tuple[Any, Any]] = None,
+    bundle: Optional[Tuple[pd.DataFrame, Dict[str, pd.DataFrame], str]] = None,
+) -> bytes:
+    """Export Reports_Overview + all 5 filtered analytical reports as CSVs inside a single ZIP archive."""
+    overview_df, report_dfs, scope_label = (
+        bundle if bundle is not None else build_unified_reports_bundle(datasets, date_range=date_range)
+    )
+    named_dfs: Dict[str, pd.DataFrame] = {"00_reports_overview": overview_df}
+    for idx, (rep_type, df) in enumerate(report_dfs.items(), start=1):
+        slug = rep_type.lower().replace(" ", "_")
+        named_dfs[f"0{idx}_{slug}"] = df
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, df in named_dfs.items():
+            csv_data = df.to_csv(index=False).encode("utf-8") if not df.empty else b"notice\nNo records matched the selected filter criteria.\n"
+            zf.writestr(f"{name}.csv", csv_data)
+        meta_txt = (
+            f"AtmoSync Unified Analytical Reports Archive\n"
+            f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"Scope: {scope_label}\n"
+            f"Organization: {ORGANIZATION}\n\n"
+            f"DISCLAIMER:\n{PERSISTENT_DISCLAIMER}\n"
+        )
+        zf.writestr("README_METADATA.txt", meta_txt.encode("utf-8"))
+    buf.seek(0)
+    return buf.getvalue()
+

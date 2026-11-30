@@ -28,7 +28,9 @@ from modules.data_cleaning import (
 from modules.risk_engine import calculate_shipment_risk, get_risk_summary
 from modules.arbitrage_engine import evaluate_arbitrage_opportunities
 from utils.export import (
-    create_datasets_zip, create_excel_workbook, generate_pdf_report, build_filtered_report
+    create_datasets_zip, create_excel_workbook, generate_pdf_report,
+    build_filtered_report, build_unified_reports_bundle,
+    build_unified_reports_workbook, build_unified_reports_zip
 )
 from utils.helpers import render_kpi_card, sanitize_error_message
 
@@ -363,6 +365,44 @@ def render():
                 width="stretch",
                 key=f"dl_rep_xlsx_{slug}"
             )
+
+    st.markdown("---")
+    st.markdown("#### 📑 Reports Overview & Unified Download Centre (All 5 Analytical Reports)")
+    st.caption("One-click unified export of all five domain reports, reflecting the selected date window with embedded metadata and synthetic-data disclaimers.")
+
+    unified_bundle = build_unified_reports_bundle(datasets, date_range=rep_date_range)
+    overview_df, _, unified_scope = unified_bundle
+    st.dataframe(overview_df, width="stretch", height=215)
+
+    u_c1, u_c2 = st.columns(2)
+    unified_stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    with u_c1:
+        try:
+            unified_xlsx = build_unified_reports_workbook(datasets, date_range=rep_date_range, bundle=unified_bundle)
+            st.download_button(
+                label="⬇️ Download Unified All-5-Reports Workbook (.xlsx)",
+                data=unified_xlsx,
+                file_name=f"AtmoSync_Unified_Reports_{unified_stamp}.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                width="stretch",
+                key="dl_unified_reports_xlsx",
+            )
+        except Exception as e:
+            st.error(sanitize_error_message(e, "Unified Excel export failed"))
+
+    with u_c2:
+        try:
+            unified_zip = build_unified_reports_zip(datasets, date_range=rep_date_range, bundle=unified_bundle)
+            st.download_button(
+                label="⬇️ Download Unified All-5-Reports CSV Archive (.zip)",
+                data=unified_zip,
+                file_name=f"AtmoSync_Unified_Reports_{unified_stamp}.zip",
+                mime="application/zip",
+                width="stretch",
+                key="dl_unified_reports_zip",
+            )
+        except Exception as e:
+            st.error(sanitize_error_message(e, "Unified ZIP export failed"))
 
     st.markdown("---")
     st.markdown("#### 📦 Executive PDF Dossier & Bulk Dataset Archives")

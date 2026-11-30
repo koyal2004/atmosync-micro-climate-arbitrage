@@ -15,6 +15,9 @@ from utils.export import (
     create_excel_workbook,
     generate_pdf_report,
     build_filtered_report,
+    build_unified_reports_bundle,
+    build_unified_reports_workbook,
+    build_unified_reports_zip,
 )
 from database.database import load_table
 
@@ -149,3 +152,37 @@ def test_build_filtered_report_empty_date_range(full_datasets):
     )
     assert df.empty
     assert summary["Records"] == 0
+
+
+def test_unified_reports_workbook_and_zip(full_datasets):
+    overview_df, report_dfs, scope = build_unified_reports_bundle(full_datasets)
+    assert len(overview_df) == 5
+    assert set(report_dfs.keys()) == {
+        "Shipment Summary",
+        "IoT Sensor Analytics",
+        "Commodity Price Analysis",
+        "Spoilage Risk Summary",
+        "Market Arbitrage Opportunities",
+    }
+
+    # Verify unified Excel workbook
+    xlsx_bytes = build_unified_reports_workbook(full_datasets)
+    wb = load_workbook(io.BytesIO(xlsx_bytes), read_only=True)
+    assert "Report_Metadata" in wb.sheetnames
+    assert "Reports_Overview" in wb.sheetnames
+    assert "Shipment Summary" in wb.sheetnames
+
+    # Verify unified ZIP archive
+    zip_bytes = build_unified_reports_zip(full_datasets)
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        names = zf.namelist()
+        assert "00_reports_overview.csv" in names
+        assert "01_shipment_summary.csv" in names
+        assert "05_market_arbitrage_opportunities.csv" in names
+        assert "README_METADATA.txt" in names
+
+    # Empty future date range handled gracefully without errors
+    empty_xlsx = build_unified_reports_workbook(
+        full_datasets, date_range=(date(2099, 1, 1), date(2099, 1, 5))
+    )
+    assert len(empty_xlsx) > 0

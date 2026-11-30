@@ -527,6 +527,38 @@ def render():
             st.info("No arbitrage opportunities match the current shipment filters.")
 
     # ------------------------------------------------------------------
+    # Row 5: Analytical Reports Summary & Quick Export
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("📑 Analytical Reports & Export Summary")
+    st.caption("Live record availability across all five AtmoSync analytical reports (navigate to Reports and Data Management for full multi-format downloads).")
+
+    rep_summary_df = pd.DataFrame([
+        {"Report Domain": "Shipment Summary", "Filtered Records": len(filtered_ships), "Key Highlight": f"{kpis['active_ships']:,} active / {perf_summary['on_time_rate_pct']}% delivered"},
+        {"Report Domain": "IoT Sensor Analytics", "Filtered Records": len(filtered_sensors), "Key Highlight": f"Avg {kpis['avg_temp']:.1f}°C | {kpis['avg_hum']:.1f}% RH"},
+        {"Report Domain": "Commodity Price Analysis", "Filtered Records": len(filtered_prices), "Key Highlight": f"Avg Modal ₹{kpis['avg_commodity_price']:.2f}/kg"},
+        {"Report Domain": "Spoilage Risk Summary", "Filtered Records": len(risk_df), "Key Highlight": f"Avg Risk {kpis['avg_spoilage_risk']:.1f}/100 ({kpis['high_risk_ships']} High/Crit)"},
+        {"Report Domain": "Market Arbitrage Opportunities", "Filtered Records": len(filtered_arb), "Key Highlight": f"{kpis['potential_arb_count']:,} profitable leads (Peak {format_currency(kpis['peak_arb_benefit'])})"},
+    ])
+    rep_c1, rep_c2 = st.columns([2.2, 1.0])
+    with rep_c1:
+        st.dataframe(rep_summary_df, width="stretch", height=215)
+    with rep_c2:
+        st.markdown("**Quick Filtered Export**")
+        st.caption(f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')} • Synthetic Data")
+        if not risk_df.empty:
+            exec_csv = risk_df.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                label="⬇️ Download Executive Risk & Fleet CSV",
+                data=exec_csv,
+                file_name=f"AtmoSync_Executive_Summary_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                mime="text/csv",
+                width="stretch",
+                key="dl_exec_quick_csv",
+            )
+        st.info("Open **Reports and Data Management** in the sidebar for Excel (.xlsx), PDF, and ZIP archives.")
+
+    # ------------------------------------------------------------------
     # Footer
     # ------------------------------------------------------------------
     st.markdown("---")
