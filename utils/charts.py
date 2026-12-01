@@ -23,13 +23,38 @@ THEME_LAYOUT = {
     "legend": {"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1}
 }
 
+
+def _empty_chart(title: str = "", message: str = "No data available for selected filters") -> go.Figure:
+    """Return a clean, annotated empty Plotly figure instead of crashing on empty DataFrames."""
+    fig = go.Figure()
+    fig.add_annotation(
+        text=message,
+        xref="paper",
+        yref="paper",
+        x=0.5,
+        y=0.5,
+        showarrow=False,
+        font={"size": 13, "color": "#64748B"},
+    )
+    layout_cfg = {**THEME_LAYOUT}
+    layout_cfg["xaxis"] = {"visible": False}
+    layout_cfg["yaxis"] = {"visible": False}
+    fig.update_layout(title=title, **layout_cfg)
+    return fig
+
+
 def create_donut_chart(df: pd.DataFrame, names_col: str, values_col: Optional[str] = None, 
                         title: str = "", color_map: Optional[Dict[str, str]] = None) -> go.Figure:
     """Create a Bloomberg-style sleek donut chart."""
+    if df is None or df.empty or names_col not in df.columns:
+        return _empty_chart(title=title)
     if values_col:
         data_s = df.groupby(names_col)[values_col].sum()
     else:
         data_s = df[names_col].value_counts()
+
+    if data_s.empty:
+        return _empty_chart(title=title)
 
     labels = data_s.index.tolist()
     vals = data_s.values.tolist()
@@ -51,6 +76,8 @@ def create_donut_chart(df: pd.DataFrame, names_col: str, values_col: Optional[st
 def create_line_chart(df: pd.DataFrame, x_col: str, y_col: str, color_col: Optional[str] = None, 
                       title: str = "", y_title: str = "") -> go.Figure:
     """Line chart with markers."""
+    if df is None or df.empty or x_col not in df.columns or y_col not in df.columns:
+        return _empty_chart(title=title)
     fig = px.line(df, x=x_col, y=y_col, color=color_col, title=title,
                   color_discrete_sequence=[COLORS["secondary"], COLORS["info"], COLORS["warning"], COLORS["critical"]])
     fig.update_layout(**THEME_LAYOUT)
@@ -61,6 +88,8 @@ def create_line_chart(df: pd.DataFrame, x_col: str, y_col: str, color_col: Optio
 def create_bar_chart(df: pd.DataFrame, x_col: str, y_col: str, color_col: Optional[str] = None, 
                      orientation: str = "v", title: str = "", color_map: Optional[Dict[str, str]] = None) -> go.Figure:
     """Create styled bar chart."""
+    if df is None or df.empty or x_col not in df.columns or y_col not in df.columns:
+        return _empty_chart(title=title)
     fig = px.bar(df, x=x_col, y=y_col, color=color_col, orientation=orientation, title=title,
                  color_discrete_map=color_map,
                  color_discrete_sequence=[COLORS["primary"], COLORS["secondary"], COLORS["info"]])
@@ -70,6 +99,8 @@ def create_bar_chart(df: pd.DataFrame, x_col: str, y_col: str, color_col: Option
 def create_dual_axis_chart(df: pd.DataFrame, x_col: str, y1_col: str, y2_col: str,
                            y1_name: str, y2_name: str, title: str) -> go.Figure:
     """Dual axis line chart for Temperature vs Humidity."""
+    if df is None or df.empty or x_col not in df.columns or y1_col not in df.columns or y2_col not in df.columns:
+        return _empty_chart(title=title)
     fig = go.Figure()
     fig.add_trace(go.Scatter(
         x=df[x_col], y=df[y1_col], name=y1_name,
@@ -88,6 +119,8 @@ def create_dual_axis_chart(df: pd.DataFrame, x_col: str, y1_col: str, y2_col: st
 def create_scatter_plot(df: pd.DataFrame, x_col: str, y_col: str, color_col: Optional[str] = None,
                         size_col: Optional[str] = None, title: str = "") -> go.Figure:
     """Scatter plot for environmental multi-variate analysis."""
+    if df is None or df.empty or x_col not in df.columns or y_col not in df.columns:
+        return _empty_chart(title=title)
     fig = px.scatter(df, x=x_col, y=y_col, color=color_col, size=size_col, title=title,
                      color_discrete_sequence=[COLORS["secondary"], COLORS["critical"], COLORS["info"]])
     fig.update_layout(**THEME_LAYOUT)
@@ -95,6 +128,8 @@ def create_scatter_plot(df: pd.DataFrame, x_col: str, y_col: str, color_col: Opt
 
 def create_waterfall_chart(components: Dict[str, float], title: str = "Arbitrage Margin Waterfall (₹)") -> go.Figure:
     """Waterfall chart explaining revenue breakdown, logistics cost, and net arbitrage gain."""
+    if not components:
+        return _empty_chart(title=title)
     measures = []
     x_labels = list(components.keys())
     y_vals = list(components.values())
@@ -195,6 +230,8 @@ def create_pydeck_route_map(
 
 def create_state_market_map(markets_df: pd.DataFrame) -> go.Figure:
     """State-wise market geographical distribution bubble chart."""
+    if markets_df is None or markets_df.empty or "latitude" not in markets_df.columns or "longitude" not in markets_df.columns:
+        return _empty_chart(title="Indian Agricultural Trading Hubs & Mandis")
     fig = px.scatter_geo(
         markets_df,
         lat="latitude",

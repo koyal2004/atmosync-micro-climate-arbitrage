@@ -434,7 +434,17 @@ def render():
     st.subheader("🔮 14-Day Price Projection & Predictive Modeling")
     target_comm_id = filtered_prices.iloc[0]["commodity_id"]
     target_comm_name = filtered_prices.iloc[0]["commodity_name"]
-    hist_p, fc_p, fc_meta = forecast_commodity_price(prices_df, target_comm_id, horizon_days=14)
+    target_mkt_id = filtered_prices.iloc[0]["market_id"] if selected_market != "All" else "All"
+    hist_p, fc_p, fc_meta = forecast_commodity_price(
+        filtered_prices, target_comm_id, market_id=target_mkt_id, horizon_days=14
+    )
+    if fc_meta.get("is_sparse_fallback"):
+        st.caption("⚠️ Selected filter slice has fewer than 5 dated observations; showing baseline synthetic projection.")
+    else:
+        st.caption(
+            f"Projected 14-day simulated trend ({fc_meta['start_date']} to {fc_meta['end_date']}): "
+            f"**{fc_meta['trend_direction']}** ({fc_meta['projected_change_pct']:+.2f}% vs. ₹{fc_meta['current_modal_price']:.2f}/kg)."
+        )
 
     fig_fc = go.Figure()
     fig_fc.add_trace(go.Scatter(
