@@ -21,6 +21,7 @@ from modules.analytics import (
     compute_shipment_performance_analytics,
     compute_period_comparison,
 )
+from modules.alert_engine import fetch_active_alerts, get_alert_summary
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -557,6 +558,18 @@ def render():
                 key="dl_exec_quick_csv",
             )
         st.info("Open **Reports and Data Management** in the sidebar for Excel (.xlsx), PDF, and ZIP archives.")
+
+    # Operational Alert Center Summary
+    try:
+        all_alerts_df = fetch_active_alerts("All")
+        alert_sum = get_alert_summary(all_alerts_df)
+        st.caption(
+            f"🔔 **Operational Alert Center:** {alert_sum['total']:,} total alerts "
+            f"({alert_sum['new']:,} New • {alert_sum['acknowledged']:,} Acknowledged • "
+            f"{alert_sum['resolved']:,} Resolved | {alert_sum['critical']:,} Critical)"
+        )
+    except Exception:
+        pass
 
     # ------------------------------------------------------------------
     # Footer
