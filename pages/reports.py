@@ -30,7 +30,8 @@ from modules.arbitrage_engine import evaluate_arbitrage_opportunities
 from utils.export import (
     create_datasets_zip, create_excel_workbook, generate_pdf_report,
     build_filtered_report, build_unified_reports_bundle,
-    build_unified_reports_workbook, build_unified_reports_zip
+    build_unified_reports_workbook, build_unified_reports_zip,
+    export_dataframe_to_csv,
 )
 from utils.helpers import render_kpi_card, sanitize_error_message
 
@@ -261,15 +262,21 @@ def render():
         st.dataframe(preview_df.head(row_limit), width="stretch", height=280)
 
         # Download Filtered View Button
-        filtered_csv_bytes = preview_df.to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label=f"⬇️ Export Filtered View ({len(preview_df):,} rows as CSV)",
-            data=filtered_csv_bytes,
-            file_name=f"atmosync_{table_choice}_filtered_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
-            mime="text/csv",
-            key=f"dl_filtered_{table_choice}",
-            help="Exports the exact filtered search results visible in the table browser."
-        )
+        if preview_df.empty:
+            st.info("No rows match your search filter. Clear the search box to export table records.")
+        else:
+            try:
+                filtered_csv_bytes = export_dataframe_to_csv(preview_df)
+                st.download_button(
+                    label=f"⬇️ Export Filtered View ({len(preview_df):,} rows as CSV)",
+                    data=filtered_csv_bytes,
+                    file_name=f"atmosync_{table_choice}_filtered_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                    mime="text/csv",
+                    key=f"dl_filtered_{table_choice}",
+                    help="Exports the exact filtered search results visible in the table browser."
+                )
+            except Exception as e:
+                st.error(sanitize_error_message(e, "Filtered CSV export failed"))
     else:
         st.info(f"Table '{table_choice}' is currently empty.")
 
@@ -346,25 +353,31 @@ def render():
         date_stamp = datetime.now().strftime("%Y%m%d_%H%M")
         dl_c1, dl_c2 = st.columns(2)
         with dl_c1:
-            rep_csv = rep_df.to_csv(index=False).encode("utf-8")
-            st.download_button(
-                label=f"⬇️ Download {selected_rep_type} Report (.csv)",
-                data=rep_csv,
-                file_name=f"AtmoSync_{slug}_{date_stamp}.csv",
-                mime="text/csv",
-                width="stretch",
-                key=f"dl_rep_csv_{slug}"
-            )
+            try:
+                rep_csv = export_dataframe_to_csv(rep_df)
+                st.download_button(
+                    label=f"⬇️ Download {selected_rep_type} Report (.csv)",
+                    data=rep_csv,
+                    file_name=f"AtmoSync_{slug}_{date_stamp}.csv",
+                    mime="text/csv",
+                    width="stretch",
+                    key=f"dl_rep_csv_{slug}"
+                )
+            except Exception as e:
+                st.error(sanitize_error_message(e, "CSV report export failed"))
         with dl_c2:
-            rep_xlsx = create_excel_workbook({selected_rep_type[:31]: rep_df}, filter_summary=rep_scope)
-            st.download_button(
-                label=f"⬇️ Download {selected_rep_type} Report (.xlsx)",
-                data=rep_xlsx,
-                file_name=f"AtmoSync_{slug}_{date_stamp}.xlsx",
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                width="stretch",
-                key=f"dl_rep_xlsx_{slug}"
-            )
+            try:
+                rep_xlsx = create_excel_workbook({selected_rep_type[:31]: rep_df}, filter_summary=rep_scope)
+                st.download_button(
+                    label=f"⬇️ Download {selected_rep_type} Report (.xlsx)",
+                    data=rep_xlsx,
+                    file_name=f"AtmoSync_{slug}_{date_stamp}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    width="stretch",
+                    key=f"dl_rep_xlsx_{slug}"
+                )
+            except Exception as e:
+                st.error(sanitize_error_message(e, "Excel report export failed"))
 
     st.markdown("---")
     st.markdown("#### 📑 Reports Overview & Unified Download Centre (All 5 Analytical Reports)")

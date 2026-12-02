@@ -17,12 +17,33 @@ from reportlab.platypus import (
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from config.settings import PERSISTENT_DISCLAIMER, APP_NAME, TAGLINE, ORGANIZATION
 
+def export_dataframe_to_csv(
+    df: Optional[pd.DataFrame],
+    empty_notice: str = "No records matched the selected filter criteria.",
+    include_bom: bool = True,
+) -> bytes:
+    """
+    Safely serialize a DataFrame to CSV bytes.
+    Returns a valid single-column notice CSV when the input is None or empty,
+    and uses UTF-8 BOM by default for clean Windows Excel rendering.
+    """
+    encoding = "utf-8-sig" if include_bom else "utf-8"
+    if df is None or df.empty:
+        fallback = pd.DataFrame([{"notice": empty_notice}])
+        return fallback.to_csv(index=False).encode(encoding)
+    return df.to_csv(index=False).encode(encoding)
+
+
 def create_datasets_zip(datasets: Dict[str, pd.DataFrame]) -> bytes:
     """Create in-memory zip archive containing CSVs of all active tables."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zip_file:
         for name, df in datasets.items():
-            csv_data = df.to_csv(index=False).encode("utf-8")
+            csv_data = export_dataframe_to_csv(
+                df,
+                empty_notice=f"Table '{name}' contains no records.",
+                include_bom=False,
+            )
             zip_file.writestr(f"{name}.csv", csv_data)
         
         # Include Readme note
@@ -277,6 +298,11 @@ def build_filtered_report(
             df["destination_market"] = df["destination_market_id"].map(mkt_names).fillna("Destination")
             if category_filter != "All":
                 df = df[df["shipment_status"] == category_filter]
+            for num_col, dec in (("quantity_kg", 1), ("distance_km", 1), ("transport_cost", 2)):
+                if num_col in df.columns:
+                    df[num_col] = pd.to_numeric(df[num_col], errors="coerce").fillna(0.0).round(dec)
+            if "departure_date" in df.columns:
+                df = df.sort_values("departure_date", ascending=False, na_position="last")
             cols = [
                 "shipment_id", "container_id", "commodity_name", "source_market",
                 "destination_market", "departure_date", "expected_arrival_date",
@@ -284,11 +310,14 @@ def build_filtered_report(
                 "estimated_remaining_shelf_life"
             ]
             df = df[[c for c in cols if c in df.columns]]
+        qty_s = pd.to_numeric(df["quantity_kg"], errors="coerce").fillna(0.0) if (not df.empty and "quantity_kg" in df.columns) else pd.Series(dtype=float)
+        dist_s = pd.to_numeric(df["distance_km"], errors="coerce").dropna() if (not df.empty and "distance_km" in df.columns) else pd.Series(dtype=float)
+        cost_s = pd.to_numeric(df["transport_cost"], errors="coerce").fillna(0.0) if (not df.empty and "transport_cost" in df.columns) else pd.Series(dtype=float)
         summary = {
             "Records": len(df),
-            "Total Freight (kg)": round(float(df["quantity_kg"].sum()), 1) if not df.empty else 0.0,
-            "Avg Distance (km)": round(float(df["distance_km"].mean()), 1) if not df.empty else 0.0,
-            "Total Transport Cost (Rs.)": round(float(df["transport_cost"].sum()), 2) if not df.empty else 0.0,
+            "Total Freight (kg)": round(float(qty_s.sum()), 1) if not qty_s.empty else 0.0,
+            "Avg Distance (km)": round(float(dist_s.mean()), 1) if not dist_s.empty else 0.0,
+            "Total Transport Cost (Rs.)": round(float(cost_s.sum()), 2) if not cost_s.empty else 0.0,
         }
         return df, summary, filter_label
 
@@ -296,21 +325,30 @@ def build_filtered_report(
         df = sensor_df.copy()
         df = _apply_date_filter(df, "timestamp")
         if not df.empty:
-            if not shipments_df.empty:
+            if not shipments_df.empty and "shipment_id" in shipments_df.columns:
                 ship_comm = dict(zip(shipments_df["shipment_id"], shipments_df["commodity_id"].map(comm_names)))
                 df["commodity_name"] = df["shipment_id"].map(ship_comm).fillna("Perishable")
+            else:
+                df["commodity_name"] = "Perishable"
             if category_filter != "All":
                 df = df[df["sensor_status"] == category_filter]
+            for num_col, dec in (("temperature", 1), ("humidity", 1), ("vibration", 2)):
+                if num_col in df.columns:
+                    df[num_col] = pd.to_numeric(df[num_col], errors="coerce").round(dec)
+            if "timestamp" in df.columns:
+                df = df.sort_values("timestamp", ascending=False, na_position="last")
             cols = [
                 "sensor_id", "shipment_id", "container_id", "commodity_name",
                 "timestamp", "temperature", "humidity", "vibration", "sensor_status"
             ]
             df = df[[c for c in cols if c in df.columns]]
+        temp_s = pd.to_numeric(df["temperature"], errors="coerce").dropna() if (not df.empty and "temperature" in df.columns) else pd.Series(dtype=float)
+        hum_s = pd.to_numeric(df["humidity"], errors="coerce").dropna() if (not df.empty and "humidity" in df.columns) else pd.Series(dtype=float)
         summary = {
             "Telemetry Packets": len(df),
-            "Avg Temp (C)": round(float(df["temperature"].mean()), 1) if not df.empty else 0.0,
-            "Avg Humidity (%)": round(float(df["humidity"].mean()), 1) if not df.empty else 0.0,
-            "Critical Readings": int((df["sensor_status"] == "Critical").sum()) if not df.empty else 0,
+            "Avg Temp (C)": round(float(temp_s.mean()), 1) if not temp_s.empty else 0.0,
+            "Avg Humidity (%)": round(float(hum_s.mean()), 1) if not hum_s.empty else 0.0,
+            "Critical Readings": int((df["sensor_status"] == "Critical").sum()) if (not df.empty and "sensor_status" in df.columns) else 0,
         }
         return df, summary, filter_label
 
@@ -324,16 +362,23 @@ def build_filtered_report(
             df["state"] = df["market_id"].map(mkt_states).fillna("India")
             if category_filter != "All":
                 df = df[df["category"] == category_filter]
+            for num_col in ("minimum_price", "modal_price", "maximum_price"):
+                if num_col in df.columns:
+                    df[num_col] = pd.to_numeric(df[num_col], errors="coerce").round(2)
+            if "date" in df.columns:
+                df = df.sort_values("date", ascending=False, na_position="last")
             cols = [
                 "price_id", "date", "commodity_name", "category", "market_name",
                 "state", "minimum_price", "modal_price", "maximum_price",
                 "arrival_quantity", "demand_index", "supply_index"
             ]
             df = df[[c for c in cols if c in df.columns]]
+        modal_s = pd.to_numeric(df["modal_price"], errors="coerce").dropna() if (not df.empty and "modal_price" in df.columns) else pd.Series(dtype=float)
+        arr_s = pd.to_numeric(df["arrival_quantity"], errors="coerce").fillna(0.0) if (not df.empty and "arrival_quantity" in df.columns) else pd.Series(dtype=float)
         summary = {
             "Price Observations": len(df),
-            "Avg Modal Price (Rs./kg)": round(float(df["modal_price"].mean()), 2) if not df.empty else 0.0,
-            "Total Arrivals (kg)": round(float(df["arrival_quantity"].sum()), 1) if not df.empty else 0.0,
+            "Avg Modal Price (Rs./kg)": round(float(modal_s.mean()), 2) if not modal_s.empty else 0.0,
+            "Total Arrivals (kg)": round(float(arr_s.sum()), 1) if not arr_s.empty else 0.0,
             "Unique Mandis": int(df["market_name"].nunique()) if not df.empty and "market_name" in df.columns else 0,
         }
         return df, summary, filter_label

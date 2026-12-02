@@ -6,9 +6,11 @@ ZIP archives, Excel workbooks (with metadata/disclaimers), PDF reports, and all 
 import io
 import zipfile
 from datetime import date
+from pathlib import Path
 import pytest
 import pandas as pd
 from openpyxl import load_workbook
+from streamlit.testing.v1 import AppTest
 
 from utils.export import (
     create_datasets_zip,
@@ -18,6 +20,7 @@ from utils.export import (
     build_unified_reports_bundle,
     build_unified_reports_workbook,
     build_unified_reports_zip,
+    export_dataframe_to_csv,
 )
 from database.database import load_table
 
@@ -186,3 +189,77 @@ def test_unified_reports_workbook_and_zip(full_datasets):
         full_datasets, date_range=(date(2099, 1, 1), date(2099, 1, 5))
     )
     assert len(empty_xlsx) > 0
+
+
+def test_export_dataframe_to_csv_and_empty_resilience():
+    df = pd.DataFrame([{"Commodity": "Tomato", "Price (₹/kg)": 42.5}])
+    csv_bom = export_dataframe_to_csv(df)
+    assert csv_bom.startswith(b"\xef\xbb\xbf")
+    assert "Tomato" in csv_bom.decode("utf-8-sig")
+
+    csv_no_bom = export_dataframe_to_csv(df, include_bom=False)
+    assert not csv_no_bom.startswith(b"\xef\xbb\xbf")
+
+    empty_csv = export_dataframe_to_csv(pd.DataFrame(), empty_notice="Nothing here")
+    assert "Nothing here" in empty_csv.decode("utf-8-sig")
+
+    none_csv = export_dataframe_to_csv(None, empty_notice="Missing dataset")
+    assert "Missing dataset" in none_csv.decode("utf-8-sig")
+
+    # ZIP archive handles None and empty DataFrames cleanly
+    zip_bytes = create_datasets_zip({"empty_tbl": pd.DataFrame(), "none_tbl": None})
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        assert "empty_tbl.csv" in zf.namelist()
+        assert "none_tbl.csv" in zf.namelist()
+        assert "contains no records" in zf.read("empty_tbl.csv").decode("utf-8")
+
+
+def test_build_filtered_report_handles_empty_and_malformed_datasets():
+    empty_datasets = {
+        "commodities": pd.DataFrame(),
+        "markets": pd.DataFrame(),
+        "shipments": pd.DataFrame(),
+        "sensor_readings": pd.DataFrame(),
+        "market_prices": pd.DataFrame(),
+    }
+    for rep_type in (
+        "Shipment Summary",
+        "IoT Sensor Analytics",
+        "Commodity Price Analysis",
+        "Spoilage Risk Summary",
+        "Market Arbitrage Opportunities",
+    ):
+        df, summary, _ = build_filtered_report(rep_type, empty_datasets)
+        assert df.empty
+        assert isinstance(summary, dict)
+
+    # Malformed numeric strings in shipments should not raise
+    malformed = {
+        **empty_datasets,
+        "shipments": pd.DataFrame([{
+            "shipment_id": "SHP-X",
+            "container_id": "C-1",
+            "commodity_id": "COM-1",
+            "source_market_id": "M-1",
+            "destination_market_id": "M-2",
+            "departure_date": "2026-11-20",
+            "expected_arrival_date": "2026-11-22",
+            "quantity_kg": "bad-num",
+            "distance_km": "120.45",
+            "transport_cost": None,
+            "shipment_status": "In Transit",
+        }]),
+    }
+    ship_df, ship_sum, _ = build_filtered_report("Shipment Summary", malformed)
+    assert len(ship_df) == 1
+    assert ship_sum["Records"] == 1
+    assert ship_sum["Total Freight (kg)"] == 0.0
+    assert ship_sum["Avg Distance (km)"] == 120.4
+
+
+def test_reports_page_renders():
+    page_path = Path(__file__).resolve().parent.parent / "pages" / "reports.py"
+    at = AppTest.from_file(str(page_path), default_timeout=25)
+    at.run()
+    assert not at.exception
+    assert len(at.title) >= 1
