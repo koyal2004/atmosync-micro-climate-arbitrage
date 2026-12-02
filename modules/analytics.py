@@ -382,20 +382,51 @@ def enrich_shipments_operational_view(
 
     df = shipments_df.copy()
 
-    mkt_names = (
-        dict(zip(markets_df["market_id"], markets_df["market_name"]))
-        if markets_df is not None and not markets_df.empty
+    for text_col, default_val in [
+        ("shipment_id", "Unknown"),
+        ("container_id", "N/A"),
+        ("shipment_status", "Unknown"),
+        ("commodity_id", ""),
+        ("source_market_id", ""),
+        ("destination_market_id", ""),
+    ]:
+        if text_col not in df.columns:
+            df[text_col] = default_val
+        else:
+            df[text_col] = df[text_col].fillna(default_val).astype(str)
+
+    for num_col in ("quantity_kg", "distance_km", "transport_cost"):
+        if num_col not in df.columns:
+            df[num_col] = 0.0
+        else:
+            df[num_col] = pd.to_numeric(df[num_col], errors="coerce").fillna(0.0)
+
+    has_markets = markets_df is not None and not markets_df.empty and "market_id" in markets_df.columns
+    mkt_names = dict(zip(markets_df["market_id"], markets_df["market_name"])) if has_markets else {}
+    mkt_states = (
+        dict(zip(markets_df["market_id"], markets_df["state"]))
+        if has_markets and "state" in markets_df.columns
+        else {}
+    )
+    mkt_types = (
+        dict(zip(markets_df["market_id"], markets_df["market_type"]))
+        if has_markets and "market_type" in markets_df.columns
         else {}
     )
     comm_names = (
         dict(zip(commodities_df["commodity_id"], commodities_df["commodity_name"]))
-        if commodities_df is not None and not commodities_df.empty
+        if commodities_df is not None and not commodities_df.empty and "commodity_id" in commodities_df.columns
         else {}
     )
 
     df["commodity"] = df["commodity_id"].map(comm_names).fillna("Unknown Commodity")
     df["source_market"] = df["source_market_id"].map(mkt_names).fillna("Unknown Origin")
     df["destination_market"] = df["destination_market_id"].map(mkt_names).fillna("Unknown Destination")
+    df["source_state"] = df["source_market_id"].map(mkt_states).fillna("Unknown")
+    df["destination_state"] = df["destination_market_id"].map(mkt_states).fillna("Unknown")
+    df["source_market_type"] = df["source_market_id"].map(mkt_types).fillna("Market")
+    df["destination_market_type"] = df["destination_market_id"].map(mkt_types).fillna("Market")
+    df["corridor_label"] = df["source_market"] + " → " + df["destination_market"]
 
     # Safe date parsing & schedule delay identification
     df["departure_date_dt"] = pd.to_datetime(df.get("departure_date"), errors="coerce")
@@ -468,7 +499,86 @@ def enrich_shipments_operational_view(
         if "estimated_remaining_shelf_life" not in df.columns:
             df["estimated_remaining_shelf_life"] = 7.0
 
+    # Flag missing or invalid shipment attributes without dropping rows
+    def _quality_note(row) -> str:
+        issues: List[str] = []
+        if pd.isna(row["departure_date_dt"]) or pd.isna(row["expected_arrival_dt"]):
+            issues.append("missing dates")
+        elif row["expected_arrival_dt"] < row["departure_date_dt"]:
+            issues.append("arrival before departure")
+        if row["quantity_kg"] <= 0:
+            issues.append("non-positive quantity")
+        if row["distance_km"] <= 0:
+            issues.append("non-positive distance")
+        if row["source_market"] == "Unknown Origin" or row["destination_market"] == "Unknown Destination":
+            issues.append("unmapped market")
+        return "; ".join(issues) if issues else "Valid"
+
+    df["data_quality_note"] = df.apply(_quality_note, axis=1)
+    df["is_record_valid"] = df["data_quality_note"] == "Valid"
+
     return df
+
+
+def filter_shipments(
+    df: pd.DataFrame,
+    search_query: str = "",
+    commodity: str = "All",
+    status: str = "All",
+    risk_level: str = "All",
+    source_market: str = "All",
+    destination_market: str = "All",
+    schedule_status: str = "All",
+    date_range: Optional[Any] = None,
+) -> pd.DataFrame:
+    """Filter an enriched shipments DataFrame by search text, market corridor, status, risk, and dates."""
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+
+    filtered = df.copy()
+
+    if search_query and str(search_query).strip():
+        query = str(search_query).strip().lower()
+        search_cols = [
+            col for col in (
+                "shipment_id",
+                "container_id",
+                "commodity",
+                "source_market",
+                "destination_market",
+                "source_state",
+                "destination_state",
+            )
+            if col in filtered.columns
+        ]
+        if search_cols:
+            mask = pd.Series(False, index=filtered.index)
+            for col in search_cols:
+                mask = mask | filtered[col].astype(str).str.lower().str.contains(query, na=False, regex=False)
+            filtered = filtered[mask]
+
+    exact_filters = [
+        ("commodity", commodity),
+        ("shipment_status", status),
+        ("risk_level", risk_level),
+        ("source_market", source_market),
+        ("destination_market", destination_market),
+        ("schedule_status", schedule_status),
+    ]
+    for col, value in exact_filters:
+        if value and value != "All" and col in filtered.columns:
+            filtered = filtered[filtered[col] == value]
+
+    if date_range and len(date_range) == 2 and "departure_date_dt" in filtered.columns:
+        start_d, end_d = date_range
+        valid_dt = filtered["departure_date_dt"].notna()
+        filtered = filtered[
+            valid_dt
+            & (filtered["departure_date_dt"].dt.date >= start_d)
+            & (filtered["departure_date_dt"].dt.date <= end_d)
+        ]
+
+    return filtered
 
 
 def compute_sensor_statistical_summary(sensor_df: pd.DataFrame) -> Dict[str, Any]:

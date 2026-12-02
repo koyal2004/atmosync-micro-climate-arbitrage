@@ -19,6 +19,7 @@ from modules.risk_engine import calculate_shipment_risk
 from modules.analytics import (
     compute_shipment_performance_analytics,
     enrich_shipments_operational_view,
+    filter_shipments,
 )
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
@@ -180,9 +181,20 @@ def render():
         all_risks = ["All", "Critical", "High", "Moderate", "Low"]
         risk_filter = st.selectbox("Risk Level", all_risks, index=0, key="shipment_risk_filter")
 
-    # Date range & sorting controls row
+    # Date range, market corridor & sorting controls
     min_dep = display_df["departure_date_dt"].min()
     max_dep = display_df["departure_date_dt"].max()
+    m_c1, m_c2, m_c3 = st.columns(3)
+    with m_c1:
+        all_origins = ["All"] + sorted(display_df["source_market"].dropna().unique().tolist())
+        source_filter = st.selectbox("Source Market", all_origins, index=0, key="shipment_source_filter")
+    with m_c2:
+        all_dests = ["All"] + sorted(display_df["destination_market"].dropna().unique().tolist())
+        destination_filter = st.selectbox("Destination Market", all_dests, index=0, key="shipment_dest_filter")
+    with m_c3:
+        all_schedules = ["All"] + sorted(display_df["schedule_status"].dropna().unique().tolist())
+        schedule_filter = st.selectbox("Schedule Status", all_schedules, index=0, key="shipment_schedule_filter")
+
     s_c1, s_c2, s_c3 = st.columns([1.5, 1.3, 1.2])
     with s_c1:
         if pd.notna(min_dep) and pd.notna(max_dep):
@@ -217,34 +229,25 @@ def render():
             key="shipment_sort_order",
         )
 
-    # Apply all filters
-    filtered_table = display_df.copy()
+    # Apply all filters via centralized helper
+    filtered_table = filter_shipments(
+        display_df,
+        search_query=search_query,
+        commodity=selected_commodity,
+        status=status_filter,
+        risk_level=risk_filter,
+        source_market=source_filter,
+        destination_market=destination_filter,
+        schedule_status=schedule_filter,
+        date_range=shipment_date_range,
+    )
 
-    if search_query:
-        query = search_query.lower().strip()
-        filtered_table = filtered_table[
-            filtered_table["shipment_id"].str.lower().str.contains(query, na=False)
-            | filtered_table["container_id"].str.lower().str.contains(query, na=False)
-            | filtered_table["commodity"].astype(str).str.lower().str.contains(query, na=False)
-            | filtered_table["source_market"].astype(str).str.lower().str.contains(query, na=False)
-            | filtered_table["destination_market"].astype(str).str.lower().str.contains(query, na=False)
-        ]
-
-    if selected_commodity != "All":
-        filtered_table = filtered_table[filtered_table["commodity"] == selected_commodity]
-
-    if status_filter != "All":
-        filtered_table = filtered_table[filtered_table["shipment_status"] == status_filter]
-
-    if risk_filter != "All":
-        filtered_table = filtered_table[filtered_table["risk_level"] == risk_filter]
-
-    if shipment_date_range and len(shipment_date_range) == 2:
-        start_d, end_d = shipment_date_range
-        filtered_table = filtered_table[
-            (filtered_table["departure_date_dt"].dt.date >= start_d)
-            & (filtered_table["departure_date_dt"].dt.date <= end_d)
-        ]
+    invalid_count = int((~display_df["is_record_valid"]).sum()) if "is_record_valid" in display_df.columns else 0
+    if invalid_count > 0:
+        st.info(
+            f"ℹ️ {invalid_count:,} shipment record(s) have incomplete or out-of-range fields "
+            "(handled safely with fallback defaults)."
+        )
 
     # ------------------------------------------------------------------
     # Manifest Table Display
@@ -331,8 +334,14 @@ def render():
             st.markdown(f"**Commodity:** {ship_row['commodity']}")
             st.markdown(f"**Freight Quantity:** {format_quantity(ship_row['quantity_kg'])}")
         with info_c2:
-            st.markdown(f"**Source Market:** {ship_row['source_market']}")
-            st.markdown(f"**Destination Market:** {ship_row['destination_market']}")
+            st.markdown(
+                f"**Source Market:** {ship_row['source_market']} "
+                f"({ship_row.get('source_state', 'Unknown')} • {ship_row.get('source_market_type', 'Market')})"
+            )
+            st.markdown(
+                f"**Destination Market:** {ship_row['destination_market']} "
+                f"({ship_row.get('destination_state', 'Unknown')} • {ship_row.get('destination_market_type', 'Market')})"
+            )
             st.markdown(f"**Corridor Distance:** {ship_row['distance_km']:.1f} km")
             st.markdown(f"**Transportation Cost:** {format_currency(ship_row['transport_cost'])}")
         with info_c3:
@@ -351,16 +360,28 @@ def render():
         # Geospatial Route Visualization
         # ------------------------------------------------------------------
         st.markdown("#### 🗺️ Geospatial Highway Routing & Nodes")
-        mkt_geo = markets_df.set_index("market_id").to_dict(orient="index")
-        src_geo = mkt_geo.get(ship_row["source_market_id"], {"latitude": 13.0827, "longitude": 80.2707, "market_name": "Origin"})
-        dst_geo = mkt_geo.get(ship_row["destination_market_id"], {"latitude": 12.9716, "longitude": 77.5946, "market_name": "Destination"})
-
-        deck = create_pydeck_route_map(
-            source_lat=src_geo["latitude"], source_lon=src_geo["longitude"],
-            dest_lat=dst_geo["latitude"], dest_lon=dst_geo["longitude"],
-            source_name=src_geo["market_name"], dest_name=dst_geo["market_name"]
+        mkt_geo = (
+            markets_df.set_index("market_id").to_dict(orient="index")
+            if markets_df is not None and not markets_df.empty and "market_id" in markets_df.columns
+            else {}
         )
-        st.pydeck_chart(deck)
+        src_geo = mkt_geo.get(ship_row["source_market_id"], {"latitude": 13.0827, "longitude": 80.2707, "market_name": ship_row["source_market"]})
+        dst_geo = mkt_geo.get(ship_row["destination_market_id"], {"latitude": 12.9716, "longitude": 77.5946, "market_name": ship_row["destination_market"]})
+
+        src_lat = src_geo.get("latitude")
+        src_lon = src_geo.get("longitude")
+        dst_lat = dst_geo.get("latitude")
+        dst_lon = dst_geo.get("longitude")
+        if all(pd.notna(v) for v in (src_lat, src_lon, dst_lat, dst_lon)):
+            deck = create_pydeck_route_map(
+                source_lat=float(src_lat), source_lon=float(src_lon),
+                dest_lat=float(dst_lat), dest_lon=float(dst_lon),
+                source_name=str(src_geo.get("market_name", ship_row["source_market"])),
+                dest_name=str(dst_geo.get("market_name", ship_row["destination_market"])),
+            )
+            st.pydeck_chart(deck)
+        else:
+            st.info("Geospatial route coordinates are unavailable for one or both corridor markets.")
 
         # ------------------------------------------------------------------
         # Shipment-Specific Sensor Telemetry (Temperature, Humidity, Vibration)
