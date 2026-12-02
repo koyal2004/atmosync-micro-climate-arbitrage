@@ -14,15 +14,21 @@ def run_sensor_anomaly_detection(sensor_df: pd.DataFrame, contamination: float =
     Fits an Isolation Forest on temperature, humidity, and vibration features.
     Flags readings as 'Normal' or 'Anomaly' (academic demonstration).
     """
-    if sensor_df.empty or len(sensor_df) < 20:
-        df_copy = sensor_df.copy()
+    if sensor_df is None or sensor_df.empty or len(sensor_df) < 20:
+        df_copy = pd.DataFrame() if sensor_df is None else sensor_df.copy()
         df_copy["ml_anomaly_label"] = "Normal"
         df_copy["anomaly_score"] = 0.0
         return df_copy, {"total_anomalies": 0, "anomaly_rate": 0.0, "status": "Insufficient data"}
 
     features = ["temperature", "humidity", "vibration"]
-    # Handle any nulls safely
-    X = sensor_df[features].fillna(sensor_df[features].mean()).values
+    feature_df = pd.DataFrame(index=sensor_df.index)
+    for col in features:
+        series = pd.to_numeric(sensor_df.get(col), errors="coerce")
+        col_mean = series.mean()
+        fill_val = float(col_mean) if pd.notna(col_mean) else 0.0
+        feature_df[col] = series.fillna(fill_val)
+
+    X = feature_df[features].values
 
     model = IsolationForest(
         n_estimators=100,

@@ -19,8 +19,10 @@ from utils.charts import (
     create_donut_chart, create_dual_axis_chart
 )
 from modules.anomaly_detection import run_sensor_anomaly_detection
+from modules.risk_engine import calculate_shipment_risk
 from modules.analytics import (
     compute_sensor_statistical_summary,
+    compute_sensor_spoilage_linkage,
     detect_project_threshold_excursions,
 )
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
@@ -149,13 +151,13 @@ def render():
     with st.expander("📊 Statistical Telemetry Summary (Min / Avg / Max Across Filtered Scope)", expanded=True):
         s_c1, s_c2, s_c3, s_c4 = st.columns(4)
         with s_c1:
-            st.metric("Temperature Range (°C)", f"{stats_sum['temp_avg']} °C avg", f"Min: {stats_sum['temp_min']}°C | Max: {stats_sum['temp_max']}°C")
+            st.metric("Temperature Range (°C)", f"{stats_sum['temp_avg']} °C avg", f"Min: {stats_sum['temp_min']}°C | Max: {stats_sum['temp_max']}°C | σ: {stats_sum['temp_std']}")
         with s_c2:
-            st.metric("Humidity Range (% RH)", f"{stats_sum['hum_avg']} % avg", f"Min: {stats_sum['hum_min']}% | Max: {stats_sum['hum_max']}%")
+            st.metric("Humidity Range (% RH)", f"{stats_sum['hum_avg']} % avg", f"Min: {stats_sum['hum_min']}% | Max: {stats_sum['hum_max']}% | σ: {stats_sum['hum_std']}")
         with s_c3:
-            st.metric("Vibration Range (g RMS)", f"{stats_sum['vibe_avg']} g avg", f"Min: {stats_sum['vibe_min']}g | Max: {stats_sum['vibe_max']}g")
+            st.metric("Vibration Range (g RMS)", f"{stats_sum['vibe_avg']} g avg", f"Min: {stats_sum['vibe_min']}g | Max: {stats_sum['vibe_max']}g | σ: {stats_sum['vibe_std']}")
         with s_c4:
-            st.metric("Linked Shipments", f"{stats_sum['unique_shipments']:,}", f"{stats_sum['count']:,} total packets")
+            st.metric("Linked Shipments", f"{stats_sum['unique_shipments']:,}", f"{stats_sum['count']:,} packets • {stats_sum['abnormal_rate_pct']}% abnormal")
 
     # Project-Defined Threshold Excursions & Alerts (Assumptions, Not Industrial Standards)
     with st.expander("🔍 Project-Defined Threshold Excursion Detector (Analytical Assumptions)", expanded=False):
@@ -422,23 +424,98 @@ def render():
     if selected_compare_ships:
         comp_df = filtered_sensors[filtered_sensors["shipment_id"].isin(selected_compare_ships)].sort_values("timestamp")
         if not comp_df.empty:
-            cc1, cc2 = st.columns(2)
+            cc1, cc2, cc3 = st.columns(3)
             with cc1:
                 fig_comp_t = create_line_chart(
                     comp_df, "timestamp", "temperature", color_col="shipment_id",
-                    title="Shipment Comparison: Temperature Trajectory (°C)", y_title="Temperature (°C)"
+                    title="Temperature Trajectory (°C)", y_title="Temperature (°C)"
                 )
                 st.plotly_chart(fig_comp_t, width="stretch")
             with cc2:
                 fig_comp_h = create_line_chart(
                     comp_df, "timestamp", "humidity", color_col="shipment_id",
-                    title="Shipment Comparison: Relative Humidity (%)", y_title="Humidity (%)"
+                    title="Relative Humidity (%)", y_title="Humidity (%)"
                 )
                 st.plotly_chart(fig_comp_h, width="stretch")
+            with cc3:
+                fig_comp_v = create_line_chart(
+                    comp_df, "timestamp", "vibration", color_col="shipment_id",
+                    title="Vibration Acceleration (g)", y_title="Vibration (g)"
+                )
+                st.plotly_chart(fig_comp_v, width="stretch")
         else:
             st.info("No sensor readings available for the selected shipments.")
     else:
         st.info("Select one or more shipments above to compare environmental trends.")
+
+    # ------------------------------------------------------------------
+    # Sensor Telemetry & Spoilage Risk Linkage
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("🧪 Sensor Telemetry & Spoilage Risk Linkage")
+    st.caption("Connects observed container micro-climate excursions with shipment spoilage risk scores and shelf-life impact.")
+
+    risk_df = calculate_shipment_risk(shipments_df, commodities_df, filtered_sensors)
+    linkage_df, linkage_summary = compute_sensor_spoilage_linkage(filtered_sensors, risk_df)
+
+    if not linkage_df.empty:
+        lr1, lr2, lr3, lr4 = st.columns(4)
+        with lr1:
+            st.metric("Shipments Linked", f"{linkage_summary['linked_shipments']:,}", "Telemetry + Risk matched")
+        with lr2:
+            st.metric(
+                "Avg Risk (With Excursions)",
+                f"{linkage_summary['avg_risk_with_excursions']:.1f} / 100",
+                f"vs {linkage_summary['avg_risk_normal_telemetry']:.1f} normal",
+            )
+        with lr3:
+            st.metric(
+                "High/Critical w/ Excursions",
+                f"{linkage_summary['high_risk_with_excursions']:,}",
+                "Priority cold-chain review",
+            )
+        with lr4:
+            st.metric(
+                "Excursion–Risk Correlation",
+                f"{linkage_summary['abnormal_risk_correlation']:+.3f}",
+                f"Temp corr: {linkage_summary['temp_risk_correlation']:+.3f}",
+            )
+
+        lc1, lc2 = st.columns([1.1, 1.3])
+        with lc1:
+            fig_risk_link = create_scatter_plot(
+                linkage_df,
+                "abnormal_rate_pct",
+                "risk_score",
+                color_col="risk_category",
+                title="Sensor Excursion Rate (%) vs. Spoilage Risk Score",
+            )
+            st.plotly_chart(fig_risk_link, width="stretch")
+        with lc2:
+            link_cols = [
+                c for c in (
+                    "shipment_id", "commodity_name", "avg_temp", "avg_hum", "max_vibe",
+                    "abnormal_rate_pct", "risk_score", "risk_category", "estimated_remaining_shelf_life"
+                )
+                if c in linkage_df.columns
+            ]
+            st.dataframe(
+                linkage_df[link_cols].head(10).rename(columns={
+                    "shipment_id": "Shipment ID",
+                    "commodity_name": "Commodity",
+                    "avg_temp": "Avg Temp (°C)",
+                    "avg_hum": "Avg RH (%)",
+                    "max_vibe": "Max Vibe (g)",
+                    "abnormal_rate_pct": "Abnormal (%)",
+                    "risk_score": "Risk Score",
+                    "risk_category": "Risk Tier",
+                    "estimated_remaining_shelf_life": "Shelf Life (d)",
+                }),
+                width="stretch",
+                height=310,
+            )
+    else:
+        st.info("Insufficient overlapping shipment and sensor records to compute spoilage-risk linkage.")
 
     # ------------------------------------------------------------------
     # Shipment-Wise Detailed Sensor Telemetry Manifest

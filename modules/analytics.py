@@ -591,14 +591,21 @@ def compute_sensor_statistical_summary(sensor_df: pd.DataFrame) -> Dict[str, Any
             "count": 0,
             "unique_shipments": 0,
             "unique_containers": 0,
-            "temp_min": 0.0, "temp_avg": 0.0, "temp_max": 0.0,
-            "hum_min": 0.0, "hum_avg": 0.0, "hum_max": 0.0,
-            "vibe_min": 0.0, "vibe_avg": 0.0, "vibe_max": 0.0,
+            "temp_min": 0.0, "temp_avg": 0.0, "temp_max": 0.0, "temp_std": 0.0,
+            "hum_min": 0.0, "hum_avg": 0.0, "hum_max": 0.0, "hum_std": 0.0,
+            "vibe_min": 0.0, "vibe_avg": 0.0, "vibe_max": 0.0, "vibe_std": 0.0,
+            "abnormal_rate_pct": 0.0,
         }
 
     t = pd.to_numeric(sensor_df.get("temperature", pd.Series(dtype=float)), errors="coerce").dropna()
     h = pd.to_numeric(sensor_df.get("humidity", pd.Series(dtype=float)), errors="coerce").dropna()
     v = pd.to_numeric(sensor_df.get("vibration", pd.Series(dtype=float)), errors="coerce").dropna()
+
+    abnormal_cnt = (
+        int(sensor_df["sensor_status"].isin(["Warning", "Critical"]).sum())
+        if "sensor_status" in sensor_df.columns
+        else 0
+    )
 
     return {
         "count": int(len(sensor_df)),
@@ -607,12 +614,16 @@ def compute_sensor_statistical_summary(sensor_df: pd.DataFrame) -> Dict[str, Any
         "temp_min": round(float(t.min()), 1) if not t.empty else 0.0,
         "temp_avg": round(float(t.mean()), 1) if not t.empty else 0.0,
         "temp_max": round(float(t.max()), 1) if not t.empty else 0.0,
+        "temp_std": round(float(t.std(ddof=0)), 2) if len(t) > 1 else 0.0,
         "hum_min": round(float(h.min()), 1) if not h.empty else 0.0,
         "hum_avg": round(float(h.mean()), 1) if not h.empty else 0.0,
         "hum_max": round(float(h.max()), 1) if not h.empty else 0.0,
+        "hum_std": round(float(h.std(ddof=0)), 2) if len(h) > 1 else 0.0,
         "vibe_min": round(float(v.min()), 2) if not v.empty else 0.0,
         "vibe_avg": round(float(v.mean()), 2) if not v.empty else 0.0,
         "vibe_max": round(float(v.max()), 2) if not v.empty else 0.0,
+        "vibe_std": round(float(v.std(ddof=0)), 3) if len(v) > 1 else 0.0,
+        "abnormal_rate_pct": round((abnormal_cnt / max(1, len(sensor_df))) * 100, 1),
     }
 
 
@@ -728,6 +739,107 @@ def compute_commodity_price_intelligence(prices_df: pd.DataFrame) -> pd.DataFram
         })
 
     return pd.DataFrame(rows).sort_values("avg_modal_price", ascending=False).reset_index(drop=True)
+
+
+def compute_sensor_spoilage_linkage(
+    sensor_df: pd.DataFrame,
+    risk_df: pd.DataFrame,
+) -> tuple[pd.DataFrame, Dict[str, Any]]:
+    """
+    Aggregate per-shipment sensor metrics (temperature, humidity, vibration, abnormal rate,
+    ML anomalies) and join them with spoilage risk evaluation results.
+    """
+    empty_summary: Dict[str, Any] = {
+        "linked_shipments": 0,
+        "high_risk_with_excursions": 0,
+        "avg_risk_with_excursions": 0.0,
+        "avg_risk_normal_telemetry": 0.0,
+        "temp_risk_correlation": 0.0,
+        "abnormal_risk_correlation": 0.0,
+    }
+    if sensor_df is None or sensor_df.empty or risk_df is None or risk_df.empty:
+        return pd.DataFrame(), empty_summary
+    if "shipment_id" not in sensor_df.columns or "shipment_id" not in risk_df.columns:
+        return pd.DataFrame(), empty_summary
+
+    s_df = sensor_df.copy()
+    for col in ("temperature", "humidity", "vibration"):
+        s_df[col] = pd.to_numeric(s_df.get(col), errors="coerce")
+
+    s_df["_is_abnormal"] = (
+        s_df["sensor_status"].isin(["Warning", "Critical"]).astype(int)
+        if "sensor_status" in s_df.columns
+        else 0
+    )
+    s_df["_is_ml_anomaly"] = (
+        (s_df["ml_anomaly_label"] == "Anomaly").astype(int)
+        if "ml_anomaly_label" in s_df.columns
+        else 0
+    )
+
+    agg = s_df.groupby("shipment_id", as_index=False).agg(
+        reading_count=("temperature", "count"),
+        avg_temp=("temperature", "mean"),
+        max_temp=("temperature", "max"),
+        avg_hum=("humidity", "mean"),
+        avg_vibe=("vibration", "mean"),
+        max_vibe=("vibration", "max"),
+        abnormal_count=("_is_abnormal", "sum"),
+        ml_anomaly_count=("_is_ml_anomaly", "sum"),
+    )
+    agg["abnormal_rate_pct"] = (
+        (agg["abnormal_count"] / agg["reading_count"].clip(lower=1)) * 100.0
+    ).round(1)
+
+    risk_cols = [
+        c for c in (
+            "shipment_id",
+            "commodity_name",
+            "risk_score",
+            "risk_category",
+            "estimated_remaining_shelf_life",
+            "primary_risk_driver",
+        )
+        if c in risk_df.columns
+    ]
+    merged = agg.merge(risk_df[risk_cols].drop_duplicates(subset=["shipment_id"]), on="shipment_id", how="inner")
+    if merged.empty:
+        return merged, empty_summary
+
+    for col in ("avg_temp", "max_temp", "avg_hum"):
+        merged[col] = merged[col].round(1)
+    for col in ("avg_vibe", "max_vibe"):
+        merged[col] = merged[col].round(2)
+
+    excursion_mask = merged["abnormal_count"] > 0
+    high_risk_mask = (
+        merged["risk_category"].isin(["Critical", "High"])
+        if "risk_category" in merged.columns
+        else pd.Series(False, index=merged.index)
+    )
+
+    def _safe_corr(a: pd.Series, b: pd.Series) -> float:
+        valid = pd.concat([a, b], axis=1).dropna()
+        if len(valid) < 2 or valid.iloc[:, 0].std() == 0 or valid.iloc[:, 1].std() == 0:
+            return 0.0
+        val = valid.iloc[:, 0].corr(valid.iloc[:, 1])
+        return round(float(val), 3) if pd.notna(val) else 0.0
+
+    summary = {
+        "linked_shipments": int(len(merged)),
+        "high_risk_with_excursions": int((high_risk_mask & excursion_mask).sum()),
+        "avg_risk_with_excursions": round(float(merged.loc[excursion_mask, "risk_score"].mean()), 1)
+        if excursion_mask.any() and "risk_score" in merged.columns else 0.0,
+        "avg_risk_normal_telemetry": round(float(merged.loc[~excursion_mask, "risk_score"].mean()), 1)
+        if (~excursion_mask).any() and "risk_score" in merged.columns else 0.0,
+        "temp_risk_correlation": _safe_corr(merged["avg_temp"], merged["risk_score"])
+        if "risk_score" in merged.columns else 0.0,
+        "abnormal_risk_correlation": _safe_corr(merged["abnormal_rate_pct"], merged["risk_score"])
+        if "risk_score" in merged.columns else 0.0,
+    }
+
+    return merged.sort_values("risk_score", ascending=False).reset_index(drop=True), summary
+
 
 
 
