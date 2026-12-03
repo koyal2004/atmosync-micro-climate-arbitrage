@@ -16,7 +16,12 @@ from database.database import load_table
 from utils.helpers import render_kpi_card, format_currency, format_quantity
 from utils.charts import create_bar_chart, create_line_chart, THEME_LAYOUT
 from modules.forecasting import forecast_commodity_price
-from modules.analytics import compute_commodity_price_intelligence
+from modules.analytics import (
+    compute_commodity_price_intelligence,
+    compute_market_price_comparison,
+    filter_commodity_prices,
+    sanitize_price_records,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -102,22 +107,21 @@ def render():
     else:
         date_range = None
 
-    # Apply Filters to dataset
-    filtered_prices = merged_prices.copy()
-    if selected_cat != "All":
-        filtered_prices = filtered_prices[filtered_prices["category"] == selected_cat]
-    if selected_comm_name != "All":
-        filtered_prices = filtered_prices[filtered_prices["commodity_name"] == selected_comm_name]
-    if selected_state != "All":
-        filtered_prices = filtered_prices[filtered_prices["state"] == selected_state]
-    if selected_market != "All":
-        filtered_prices = filtered_prices[filtered_prices["market_name"] == selected_market]
-    if date_range and len(date_range) == 2:
-        start_d, end_d = date_range
-        filtered_prices = filtered_prices[
-            (filtered_prices["date_dt"].dt.date >= start_d)
-            & (filtered_prices["date_dt"].dt.date <= end_d)
-        ]
+    # Apply Filters to dataset & sanitize invalid/missing price records
+    filtered_raw = filter_commodity_prices(
+        merged_prices,
+        category=selected_cat,
+        commodity_name=selected_comm_name,
+        state=selected_state,
+        market_name=selected_market,
+        date_range=date_range,
+    )
+    filtered_prices, invalid_price_count = sanitize_price_records(filtered_raw)
+    if invalid_price_count > 0:
+        st.info(
+            f"ℹ️ Excluded {invalid_price_count:,} missing or non-positive price record(s) "
+            "from price and trend calculations."
+        )
 
     # ------------------------------------------------------------------
     # Dynamic KPI Cards
@@ -282,6 +286,7 @@ def render():
             filtered_prices.groupby("commodity_name")[["minimum_price", "modal_price", "maximum_price"]]
             .mean()
             .reset_index()
+            .sort_values("modal_price", ascending=False)
             .head(8)
         )
         fig_mmm = go.Figure()
@@ -330,6 +335,7 @@ def render():
             filtered_prices.groupby("commodity_name")[["supply_index", "demand_index"]]
             .mean()
             .reset_index()
+            .sort_values("demand_index", ascending=False)
             .head(10)
         )
         fig_sd = go.Figure()
@@ -407,7 +413,8 @@ def render():
             perf_intel_df[[
                 "commodity_name", "category", "observations",
                 "min_price", "avg_modal_price", "max_price",
-                "price_spread", "cv_pct", "pct_change", "trend_direction", "arrivals_mt"
+                "price_spread", "cv_pct", "pct_change", "trend_direction",
+                "demand_supply_ratio", "market_balance", "arrivals_mt"
             ]].rename(columns={
                 "commodity_name": "Commodity",
                 "category": "Category",
@@ -419,11 +426,33 @@ def render():
                 "cv_pct": "Volatility CV (%)",
                 "pct_change": "Period Change (%)",
                 "trend_direction": "Simulated Trend",
+                "demand_supply_ratio": "D/S Ratio",
+                "market_balance": "Supply/Demand Balance",
                 "arrivals_mt": "Arrivals (MT)"
             }),
             width="stretch",
             height=260,
         )
+
+        mkt_comp_df = compute_market_price_comparison(filtered_prices)
+        if not mkt_comp_df.empty:
+            with st.expander("🏛️ Market-Wise Price & Demand/Supply Comparison", expanded=False):
+                st.dataframe(
+                    mkt_comp_df.rename(columns={
+                        "market_name": "APMC Mandi",
+                        "state": "State",
+                        "commodities_traded": "Commodities",
+                        "observations": "Records",
+                        "min_price": "Min Price (₹/kg)",
+                        "avg_modal_price": "Avg Modal (₹/kg)",
+                        "max_price": "Max Price (₹/kg)",
+                        "price_spread": "Spread (₹/kg)",
+                        "arrivals_mt": "Arrivals (MT)",
+                        "demand_supply_ratio": "D/S Ratio",
+                    }),
+                    width="stretch",
+                    height=240,
+                )
     else:
         st.info("Insufficient price records to compute commodity variation summary.")
 

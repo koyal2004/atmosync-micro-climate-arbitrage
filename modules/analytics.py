@@ -673,21 +673,90 @@ def detect_project_threshold_excursions(
     return flagged
 
 
-def compute_commodity_price_intelligence(prices_df: pd.DataFrame) -> pd.DataFrame:
+def filter_commodity_prices(
+    prices_df: pd.DataFrame,
+    category: str = "All",
+    commodity_name: str = "All",
+    state: str = "All",
+    market_name: str = "All",
+    date_range: Optional[Any] = None,
+) -> pd.DataFrame:
     """
-    Compute per-commodity price statistics, variation (CV %), and period percentage change
-    comparing earliest vs. latest available date averages in the filtered dataset.
-    Safely handles missing or non-numeric prices and single-date slices.
+    Filter a merged commodity prices DataFrame by category, commodity, state, market, and date range.
     """
     if prices_df is None or prices_df.empty:
-        return pd.DataFrame()
+        return pd.DataFrame() if prices_df is None else prices_df.copy()
+
+    filtered = prices_df.copy()
+    if category and category != "All" and "category" in filtered.columns:
+        filtered = filtered[filtered["category"] == category]
+    if commodity_name and commodity_name != "All" and "commodity_name" in filtered.columns:
+        filtered = filtered[filtered["commodity_name"] == commodity_name]
+    if state and state != "All" and "state" in filtered.columns:
+        filtered = filtered[filtered["state"] == state]
+    if market_name and market_name != "All" and "market_name" in filtered.columns:
+        filtered = filtered[filtered["market_name"] == market_name]
+
+    if date_range and len(date_range) == 2:
+        dt_series = (
+            filtered["date_dt"]
+            if "date_dt" in filtered.columns
+            else pd.to_datetime(filtered.get("date"), errors="coerce")
+        )
+        start_d, end_d = date_range
+        valid_dt = dt_series.notna()
+        filtered = filtered[
+            valid_dt & (dt_series.dt.date >= start_d) & (dt_series.dt.date <= end_d)
+        ]
+
+    return filtered
+
+
+def sanitize_price_records(prices_df: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """
+    Coerce numeric price/volume/index columns and exclude rows with missing or non-positive modal_price.
+    Returns (valid_df, excluded_invalid_count).
+    """
+    if prices_df is None or prices_df.empty:
+        return pd.DataFrame() if prices_df is None else prices_df.copy(), 0
 
     df = prices_df.copy()
-    for col in ["minimum_price", "modal_price", "maximum_price", "arrival_quantity"]:
+    for col in ("minimum_price", "modal_price", "maximum_price", "arrival_quantity", "demand_index", "supply_index"):
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    df = df.dropna(subset=["modal_price"])
+    if "modal_price" not in df.columns:
+        return pd.DataFrame(), int(len(df))
+
+    valid_mask = df["modal_price"].notna() & (df["modal_price"] > 0)
+    excluded_count = int((~valid_mask).sum())
+    clean_df = df[valid_mask].copy()
+
+    if not clean_df.empty:
+        if "minimum_price" in clean_df.columns:
+            clean_df["minimum_price"] = clean_df["minimum_price"].where(
+                clean_df["minimum_price"].notna() & (clean_df["minimum_price"] > 0),
+                clean_df["modal_price"],
+            )
+        if "maximum_price" in clean_df.columns:
+            clean_df["maximum_price"] = clean_df["maximum_price"].where(
+                clean_df["maximum_price"].notna() & (clean_df["maximum_price"] > 0),
+                clean_df["modal_price"],
+            )
+        if "minimum_price" in clean_df.columns and "maximum_price" in clean_df.columns:
+            clean_df["minimum_price"] = np.minimum(clean_df["minimum_price"], clean_df["modal_price"])
+            clean_df["maximum_price"] = np.maximum(clean_df["maximum_price"], clean_df["modal_price"])
+
+    return clean_df, excluded_count
+
+
+def compute_commodity_price_intelligence(prices_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Compute per-commodity price statistics, variation (CV %), period percentage change,
+    and demand/supply balance comparing earliest vs. latest available date averages.
+    Safely handles missing, non-numeric, or non-positive prices and single-date slices.
+    """
+    df, _ = sanitize_price_records(prices_df)
     if df.empty or "commodity_name" not in df.columns:
         return pd.DataFrame()
 
@@ -702,8 +771,18 @@ def compute_commodity_price_intelligence(prices_df: pd.DataFrame) -> pd.DataFram
         if pd.isna(std_p):
             std_p = 0.0
         cv_pct = round((std_p / max(0.01, avg_p)) * 100.0, 2)
-        arrivals_mt = round(float(grp["arrival_quantity"].sum()) / 1000.0, 2) if "arrival_quantity" in grp.columns else 0.0
+        arrivals_mt = round(float(grp["arrival_quantity"].fillna(0.0).sum()) / 1000.0, 2) if "arrival_quantity" in grp.columns else 0.0
         cat = str(grp["category"].dropna().iloc[0]) if "category" in grp.columns and not grp["category"].dropna().empty else "Produce"
+
+        avg_demand = float(grp["demand_index"].mean()) if "demand_index" in grp.columns and grp["demand_index"].notna().any() else 100.0
+        avg_supply = float(grp["supply_index"].mean()) if "supply_index" in grp.columns and grp["supply_index"].notna().any() else 100.0
+        ds_ratio = round(avg_demand / max(1.0, avg_supply), 2)
+        if ds_ratio > 1.05:
+            balance = "High Demand"
+        elif ds_ratio < 0.95:
+            balance = "Surplus Supply"
+        else:
+            balance = "Balanced"
 
         # Earliest vs. Latest date mean modal price for percentage change
         valid_dated = grp.dropna(subset=["_date_dt"]).sort_values("_date_dt")
@@ -736,6 +815,45 @@ def compute_commodity_price_intelligence(prices_df: pd.DataFrame) -> pd.DataFram
             "pct_change": pct_change,
             "trend_direction": trend,
             "arrivals_mt": arrivals_mt,
+            "avg_demand_index": round(avg_demand, 1),
+            "avg_supply_index": round(avg_supply, 1),
+            "demand_supply_ratio": ds_ratio,
+            "market_balance": balance,
+        })
+
+    return pd.DataFrame(rows).sort_values("avg_modal_price", ascending=False).reset_index(drop=True)
+
+
+def compute_market_price_comparison(prices_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Compare minimum, modal, and maximum prices, price spread, arrivals, and demand/supply
+    balance across APMC mandis from sanitized price records.
+    """
+    df, _ = sanitize_price_records(prices_df)
+    if df.empty or "market_name" not in df.columns:
+        return pd.DataFrame()
+
+    rows = []
+    for mkt_name, grp in df.groupby("market_name"):
+        state = str(grp["state"].dropna().iloc[0]) if "state" in grp.columns and not grp["state"].dropna().empty else "Unknown"
+        min_p = float(grp["minimum_price"].min()) if "minimum_price" in grp.columns and grp["minimum_price"].notna().any() else float(grp["modal_price"].min())
+        max_p = float(grp["maximum_price"].max()) if "maximum_price" in grp.columns and grp["maximum_price"].notna().any() else float(grp["modal_price"].max())
+        avg_p = float(grp["modal_price"].mean())
+        arrivals_mt = round(float(grp["arrival_quantity"].fillna(0.0).sum()) / 1000.0, 2) if "arrival_quantity" in grp.columns else 0.0
+        avg_demand = float(grp["demand_index"].mean()) if "demand_index" in grp.columns and grp["demand_index"].notna().any() else 100.0
+        avg_supply = float(grp["supply_index"].mean()) if "supply_index" in grp.columns and grp["supply_index"].notna().any() else 100.0
+        ds_ratio = round(avg_demand / max(1.0, avg_supply), 2)
+        rows.append({
+            "market_name": mkt_name,
+            "state": state,
+            "commodities_traded": int(grp["commodity_name"].nunique()) if "commodity_name" in grp.columns else 0,
+            "observations": int(len(grp)),
+            "min_price": round(min_p, 2),
+            "avg_modal_price": round(avg_p, 2),
+            "max_price": round(max_p, 2),
+            "price_spread": round(max_p - min_p, 2),
+            "arrivals_mt": arrivals_mt,
+            "demand_supply_ratio": ds_ratio,
         })
 
     return pd.DataFrame(rows).sort_values("avg_modal_price", ascending=False).reset_index(drop=True)
