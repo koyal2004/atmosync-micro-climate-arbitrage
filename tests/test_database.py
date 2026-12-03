@@ -23,6 +23,9 @@ from database.database import (
     is_database_populated,
     get_record_counts,
     load_table,
+    safe_import_dataframe,
+    verify_referential_integrity,
+    check_database_health,
     execute_query,
     save_dataframe_to_db,
     insert_alert,
@@ -303,3 +306,103 @@ class TestDatabaseOperationsAndErrorHandling:
             conn.commit()
 
         assert is_database_populated(temp_db_path) is True
+
+    def test_save_dataframe_handles_none_and_duplicate_pks(self, temp_db_path):
+        init_db(force_reset=True, db_path=temp_db_path)
+
+        # None and empty DataFrame should be safely skipped
+        save_dataframe_to_db(None, "commodities", if_exists="append", db_path=temp_db_path)
+        save_dataframe_to_db(pd.DataFrame(), "commodities", if_exists="append", db_path=temp_db_path)
+
+        dup_df = pd.DataFrame([
+            {
+                "commodity_id": "COM-DUP1",
+                "commodity_name": "Tomato",
+                "category": "Vegetable",
+                "base_price_per_kg": 30.0,
+                "optimal_temperature": 10.0,
+                "minimum_temperature": 5.0,
+                "maximum_temperature": 15.0,
+                "optimal_humidity": 85.0,
+                "maximum_humidity": 90.0,
+                "estimated_shelf_life_days": 10,
+                "sensitivity_level": "High",
+            },
+            {
+                "commodity_id": "COM-DUP1",
+                "commodity_name": "Tomato Duplicate",
+                "category": "Vegetable",
+                "base_price_per_kg": 32.0,
+                "optimal_temperature": 10.0,
+                "minimum_temperature": 5.0,
+                "maximum_temperature": 15.0,
+                "optimal_humidity": 85.0,
+                "maximum_humidity": 90.0,
+                "estimated_shelf_life_days": 10,
+                "sensitivity_level": "High",
+            },
+            {
+                "commodity_id": None,
+                "commodity_name": "Null PK",
+                "category": "Vegetable",
+                "base_price_per_kg": 20.0,
+                "optimal_temperature": 10.0,
+                "minimum_temperature": 5.0,
+                "maximum_temperature": 15.0,
+                "optimal_humidity": 85.0,
+                "maximum_humidity": 90.0,
+                "estimated_shelf_life_days": 10,
+                "sensitivity_level": "Low",
+            },
+        ])
+        save_dataframe_to_db(dup_df, "commodities", if_exists="append", db_path=temp_db_path)
+        loaded = load_table("commodities", db_path=temp_db_path)
+        assert loaded["commodity_id"].tolist() == ["COM-DUP1"]
+
+    def test_safe_import_chunked_upsert_and_referential_integrity(self, temp_db_path):
+        init_db(force_reset=True, db_path=temp_db_path)
+
+        # Insert > 1000 rows to verify chunked upsert stays under SQLite variable limits
+        rows = [
+            {
+                "commodity_id": f"COM-{i:04d}",
+                "commodity_name": f"Crop {i}",
+                "category": "Vegetable",
+                "base_price_per_kg": 25.0,
+                "optimal_temperature": 10.0,
+                "minimum_temperature": 5.0,
+                "maximum_temperature": 15.0,
+                "optimal_humidity": 85.0,
+                "maximum_humidity": 90.0,
+                "estimated_shelf_life_days": 10,
+                "sensitivity_level": "Moderate",
+            }
+            for i in range(1050)
+        ]
+        # Include 1 blank PK row to verify skipped_invalid
+        rows.append({**rows[0], "commodity_id": "   "})
+        df_bulk = pd.DataFrame(rows)
+
+        res_insert = safe_import_dataframe(df_bulk, "commodities", mode="skip_duplicates", db_path=temp_db_path)
+        assert res_insert["status"] == "success"
+        assert res_insert["inserted"] == 1050
+        assert res_insert["skipped_invalid"] == 1
+
+        res_upsert = safe_import_dataframe(df_bulk.iloc[:1050], "commodities", mode="upsert", db_path=temp_db_path)
+        assert res_upsert["status"] == "success"
+        assert res_upsert["updated"] == 1050
+
+        integrity = verify_referential_integrity(db_path=temp_db_path)
+        assert integrity["all_valid"] is True
+        assert integrity["total_orphans"] == 0
+
+    def test_live_database_health_and_referential_integrity(self):
+        health = check_database_health()
+        assert health["exists"] is True
+        assert health["integrity_ok"] is True
+        assert health["foreign_keys_enabled"] is True
+        assert health["missing_tables"] == []
+
+        integrity = verify_referential_integrity()
+        assert integrity["all_valid"] is True
+        assert integrity["total_orphans"] == 0

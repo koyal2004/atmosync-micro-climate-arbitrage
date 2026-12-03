@@ -131,6 +131,7 @@ def get_connection(db_path: Optional[Path] = None) -> sqlite3.Connection:
             timeout=30.0,
             check_same_thread=False
         )
+        conn.execute("PRAGMA busy_timeout = 30000;")
         conn.execute("PRAGMA foreign_keys = ON;")
         conn.execute("PRAGMA journal_mode = WAL;")
         conn.execute("PRAGMA synchronous = NORMAL;")
@@ -183,16 +184,17 @@ def init_db(force_reset: bool = False, db_path: Optional[Path] = None):
     try:
         if force_reset:
             logger.warning("force_reset is True: dropping all existing AtmoSync tables.")
-            cursor.executescript("""
-                DROP TABLE IF EXISTS alerts;
-                DROP TABLE IF EXISTS arbitrage_opportunities;
-                DROP TABLE IF EXISTS sensor_readings;
-                DROP TABLE IF EXISTS shipments;
-                DROP TABLE IF EXISTS market_prices;
-                DROP TABLE IF EXISTS markets;
-                DROP TABLE IF EXISTS commodities;
-                DROP TABLE IF EXISTS simulation_settings;
-            """)
+            for tbl in (
+                "alerts",
+                "arbitrage_opportunities",
+                "sensor_readings",
+                "shipments",
+                "market_prices",
+                "markets",
+                "commodities",
+                "simulation_settings",
+            ):
+                cursor.execute(f"DROP TABLE IF EXISTS {tbl};")
             conn.commit()
 
         # 1. Commodities Table
@@ -455,7 +457,7 @@ def save_dataframe_to_db(df: pd.DataFrame, table_name: str, if_exists: str = "ap
     if table_name not in VALID_TABLE_NAMES:
         raise TableNotFoundError(f"Invalid table name '{table_name}'.")
 
-    if df.empty:
+    if df is None or df.empty:
         logger.warning(f"Attempted to save empty DataFrame to {table_name}. Skipping.")
         return
 
@@ -463,18 +465,31 @@ def save_dataframe_to_db(df: pd.DataFrame, table_name: str, if_exists: str = "ap
     if "is_synthetic" not in df_to_save.columns:
         df_to_save["is_synthetic"] = 1
 
+    if table_name in TABLE_SCHEMAS:
+        pk_col = TABLE_SCHEMAS[table_name]["pk"]
+        if pk_col in df_to_save.columns:
+            df_to_save = df_to_save.dropna(subset=[pk_col]).drop_duplicates(subset=[pk_col], keep="first")
+
+    if df_to_save.empty:
+        logger.warning(f"No valid rows left after PK validation for {table_name}. Skipping.")
+        return
+
     try:
         with get_db_connection(db_path) as conn:
-            if if_exists == "replace":
-                # Preserve existing table schema (PK, FK, indexes) by truncating rows
-                cursor = conn.cursor()
-                cursor.execute("PRAGMA foreign_keys = OFF;")
-                cursor.execute(f"DELETE FROM {table_name};")
-                df_to_save.to_sql(table_name, conn, if_exists="append", index=False)
-                cursor.execute("PRAGMA foreign_keys = ON;")
-            else:
-                df_to_save.to_sql(table_name, conn, if_exists=if_exists, index=False)
-            conn.commit()
+            try:
+                if if_exists == "replace":
+                    # Preserve existing table schema (PK, FK, indexes) by truncating rows
+                    cursor = conn.cursor()
+                    cursor.execute("PRAGMA foreign_keys = OFF;")
+                    cursor.execute(f"DELETE FROM {table_name};")
+                    df_to_save.to_sql(table_name, conn, if_exists="append", index=False)
+                    cursor.execute("PRAGMA foreign_keys = ON;")
+                else:
+                    df_to_save.to_sql(table_name, conn, if_exists=if_exists, index=False)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             invalidate_table_cache(table_name=table_name, db_path=db_path)
             logger.info(f"Saved {len(df_to_save)} records to table '{table_name}' ({if_exists}).")
     except Exception as e:
@@ -517,7 +532,19 @@ def safe_import_dataframe(
             "message": f"Missing required columns for '{table_name}': {', '.join(missing_cols)}"
         }
 
+    raw_count = len(df_clean)
+    df_clean = df_clean[df_clean[pk].notna() & (df_clean[pk].astype(str).str.strip() != "")]
+    skipped_invalid = int(raw_count - len(df_clean))
     df_clean = df_clean[present_cols].drop_duplicates(subset=[pk], keep="first")
+
+    if df_clean.empty:
+        return {
+            "status": "skipped",
+            "inserted": 0,
+            "skipped_duplicates": 0,
+            "skipped_invalid": skipped_invalid,
+            "message": f"No rows with valid primary key '{pk}' found for '{table_name}'."
+        }
 
     try:
         with get_db_connection(db_path) as conn:
@@ -531,11 +558,13 @@ def safe_import_dataframe(
             if mode == "skip_duplicates":
                 to_insert = df_clean[~dup_mask]
             else:
-                # Upsert: delete matching existing keys first, then append
+                # Upsert in chunks of 500 to stay safely below SQLite's variable limit
                 if skipped_count > 0:
                     dup_ids = incoming_pks[dup_mask].tolist()
-                    placeholders = ",".join(["?"] * len(dup_ids))
-                    conn.execute(f"DELETE FROM {table_name} WHERE {pk} IN ({placeholders})", dup_ids)
+                    for idx in range(0, len(dup_ids), 500):
+                        chunk = dup_ids[idx:idx + 500]
+                        placeholders = ",".join(["?"] * len(chunk))
+                        conn.execute(f"DELETE FROM {table_name} WHERE {pk} IN ({placeholders})", chunk)
                 to_insert = df_clean
 
             if not to_insert.empty:
@@ -548,6 +577,7 @@ def safe_import_dataframe(
                 "status": "success",
                 "inserted": inserted_count,
                 "skipped_duplicates": skipped_count if mode == "skip_duplicates" else 0,
+                "skipped_invalid": skipped_invalid,
                 "updated": skipped_count if mode != "skip_duplicates" else 0,
                 "message": f"Imported {inserted_count} record(s) into '{table_name}'."
             }
@@ -598,6 +628,61 @@ def check_database_health(db_path: Optional[Path] = None) -> Dict[str, Any]:
     except Exception as e:
         health["error"] = str(e)
     return health
+
+
+def verify_referential_integrity(db_path: Optional[Path] = None) -> Dict[str, Any]:
+    """
+    Run fast SQL-level orphan checks across core foreign-key relationships:
+    shipments -> commodities/markets, market_prices -> commodities/markets,
+    sensor_readings -> shipments, and alerts -> shipments.
+    """
+    checks = {
+        "shipments_missing_commodity": (
+            "SELECT COUNT(*) FROM shipments s LEFT JOIN commodities c ON s.commodity_id = c.commodity_id "
+            "WHERE c.commodity_id IS NULL"
+        ),
+        "shipments_missing_source_market": (
+            "SELECT COUNT(*) FROM shipments s LEFT JOIN markets m ON s.source_market_id = m.market_id "
+            "WHERE m.market_id IS NULL"
+        ),
+        "shipments_missing_dest_market": (
+            "SELECT COUNT(*) FROM shipments s LEFT JOIN markets m ON s.destination_market_id = m.market_id "
+            "WHERE m.market_id IS NULL"
+        ),
+        "prices_missing_commodity": (
+            "SELECT COUNT(*) FROM market_prices p LEFT JOIN commodities c ON p.commodity_id = c.commodity_id "
+            "WHERE c.commodity_id IS NULL"
+        ),
+        "prices_missing_market": (
+            "SELECT COUNT(*) FROM market_prices p LEFT JOIN markets m ON p.market_id = m.market_id "
+            "WHERE m.market_id IS NULL"
+        ),
+        "sensors_missing_shipment": (
+            "SELECT COUNT(*) FROM sensor_readings sr LEFT JOIN shipments s ON sr.shipment_id = s.shipment_id "
+            "WHERE s.shipment_id IS NULL"
+        ),
+        "alerts_missing_shipment": (
+            "SELECT COUNT(*) FROM alerts a LEFT JOIN shipments s ON a.shipment_id = s.shipment_id "
+            "WHERE a.shipment_id IS NOT NULL AND a.shipment_id != '' AND s.shipment_id IS NULL"
+        ),
+    }
+
+    orphan_counts: Dict[str, int] = {}
+    try:
+        with get_db_connection(db_path) as conn:
+            cursor = conn.cursor()
+            for name, sql in checks.items():
+                orphan_counts[name] = int(cursor.execute(sql).fetchone()[0])
+    except sqlite3.Error as e:
+        logger.error(f"Referential integrity verification failed: {e}")
+        raise DatabaseQueryError(f"Referential integrity check failed: {e}") from e
+
+    total_orphans = sum(orphan_counts.values())
+    return {
+        "all_valid": total_orphans == 0,
+        "total_orphans": total_orphans,
+        "orphan_counts": orphan_counts,
+    }
 
 
 # ---------------------------------------------------------------------------

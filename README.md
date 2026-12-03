@@ -159,15 +159,18 @@ atmosync/
 │   └── reports.py                      # Module 8: Data governance, export suite & DB lifecycle
 ├── tests/
 │   ├── __init__.py                     # Package init
-│   ├── test_database.py                # SQLite connectivity, schema, and CRUD tests (11 tests)
+│   ├── test_database.py                # SQLite connectivity, schema, and CRUD tests (14 tests)
 │   ├── test_backend_reliability.py     # Caching, duplicate-safe import & CSV upload validation (5 tests)
 │   ├── test_data_generator.py          # Synthetic dataset volume, linkage, and range tests (13 tests)
 │   ├── test_data_validation.py         # Data quality, temporal ordering, and cross-table tests (5 tests)
-│   ├── test_advanced_analytics.py      # Performance metrics, spoilage breakdown, sensor & arbitrage tests (8 tests)
-│   ├── test_exports.py                 # Filtered reports, PDF, Excel, and ZIP export tests (10 tests)
+│   ├── test_advanced_analytics.py      # Performance metrics, spoilage breakdown, sensor & arbitrage tests (9 tests)
+│   ├── test_exports.py                 # Filtered reports, CSV, PDF, Excel, and ZIP export tests (13 tests)
 │   ├── test_engines_and_config.py      # Controlled risk/arbitrage math & config security tests (6 tests)
 │   ├── test_forecasting_and_alerts.py  # Price forecasting edge cases & alert lifecycle tests (3 tests)
 │   ├── test_charts.py                  # Plotly/PyDeck chart & empty-state resilience tests (2 tests)
+│   ├── test_shipment_tracking.py       # Shipment enrichment, corridor filtering & tracking tests (3 tests)
+│   ├── test_sensor_analytics.py        # IoT anomaly resilience & spoilage-risk linkage tests (4 tests)
+│   ├── test_commodity_intelligence.py  # Commodity price sanitization & market comparison tests (4 tests)
 │   └── test_app_integration.py         # End-to-end Streamlit AppTest across all 8 modules (11 tests)
 └── utils/
     ├── __init__.py                     # Package init
@@ -256,8 +259,8 @@ pytest tests/test_exports.py
 pytest tests/test_app_integration.py
 ```
 
-**Verification Results (75 Passing Automated Tests):**
-- **Database Architecture Tests (`tests/test_database.py`):** 11 tests verifying schema creation, foreign key constraints, table queries, and transaction rollbacks.
+**Verification Results (92 Passing Automated Tests):**
+- **Database Architecture Tests (`tests/test_database.py`):** 14 tests verifying schema creation, foreign key constraints, chunked upserts, SQL-level referential integrity checks, table queries, and transaction rollbacks.
 - **Backend Reliability & CSV Import Tests (`tests/test_backend_reliability.py`):** 5 tests verifying table caching/invalidation, schema-preserving replace, duplicate-safe upserts, and malformed CSV validation.
 - **Data Generator Tests (`tests/test_data_generator.py`):** 13 tests validating deterministic generation, non-null primary keys, commodity price constraints ($P_{\min} \le P_{\text{modal}} \le P_{\max}$), and container-telemetry links.
 - **Data Validation Tests (`tests/test_data_validation.py`):** 5 tests verifying null imputation, duplicate key removal, temporal date consistency (`departure <= arrival`), numeric bounds, and cross-table relationships.
@@ -265,7 +268,10 @@ pytest tests/test_app_integration.py
 - **Advanced Analytics Tests (`tests/test_advanced_analytics.py`):** 9 tests verifying logistics performance rates, shipment delay/sensor enrichment, commodity price variation & % change, sensor Min/Avg/Max & threshold excursions, spoilage stress factor breakdowns, weather-shipment correlation, and arbitrage math integrity.
 - **Forecasting & Alert Engine Tests (`tests/test_forecasting_and_alerts.py`):** 3 tests verifying Holt's trend determinism, sparse/malformed input fallbacks, and alert payload validation + lifecycle transitions.
 - **Visualization & Chart Tests (`tests/test_charts.py`):** 2 tests verifying Plotly and PyDeck chart generation and empty-DataFrame annotation fallbacks.
-- **Report Generation & Export Pipelines (`tests/test_exports.py`):** 10 tests verifying all 5 filtered report types, unified multi-report bundles, empty filter states, ZIP archive creation, OpenPyXL workbooks with metadata, and ReportLab PDF compilation.
+- **Shipment Tracking Tests (`tests/test_shipment_tracking.py`):** 3 tests verifying shipment enrichment, missing/invalid record handling, corridor filtering, and page rendering.
+- **Sensor Analytics Tests (`tests/test_sensor_analytics.py`):** 4 tests verifying Isolation Forest null resilience, excursion summaries, and sensor-to-spoilage risk linkage.
+- **Commodity Intelligence Tests (`tests/test_commodity_intelligence.py`):** 4 tests verifying price sanitization, demand/supply balance, market comparisons, and page rendering.
+- **Report Generation & Export Pipelines (`tests/test_exports.py`):** 13 tests verifying all 5 filtered report types, unified multi-report bundles, CSV BOM exports, empty/malformed dataset resilience, ZIP archives, OpenPyXL workbooks, and ReportLab PDF compilation.
 - **Streamlit App Integration (`tests/test_app_integration.py`):** 11 end-to-end `AppTest` checks verifying `app.py`, all 8 page modules, and interactive filter updates render with zero runtime exceptions.
 - **Static Syntax & AST Parsing:** Automated AST traversal confirming 100% syntax compliance across all Python modules with zero import warnings.
 
