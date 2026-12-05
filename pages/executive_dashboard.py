@@ -9,8 +9,8 @@ All values are computed dynamically from database records — nothing is hardcod
 import streamlit as st
 import pandas as pd
 from datetime import datetime
-from database.database import load_table, execute_query
-from utils.helpers import render_kpi_card, format_currency, format_quantity
+from database.database import load_tables_batch, execute_query
+from utils.helpers import render_kpi_card, format_currency, format_quantity, sanitize_error_message
 from utils.charts import (
     create_donut_chart, create_line_chart, create_bar_chart,
     create_dual_axis_chart, create_state_market_map
@@ -51,14 +51,18 @@ def render():
     # Load all tables from database
     # ------------------------------------------------------------------
     try:
-        shipments_df = load_table("shipments")
-        commodities_df = load_table("commodities")
-        markets_df = load_table("markets")
-        sensor_df = load_table("sensor_readings")
-        prices_df = load_table("market_prices")
-        arb_df = load_table("arbitrage_opportunities")
+        tables = load_tables_batch([
+            "shipments", "commodities", "markets",
+            "sensor_readings", "market_prices", "arbitrage_opportunities",
+        ])
+        shipments_df = tables["shipments"]
+        commodities_df = tables["commodities"]
+        markets_df = tables["markets"]
+        sensor_df = tables["sensor_readings"]
+        prices_df = tables["market_prices"]
+        arb_df = tables["arbitrage_opportunities"]
     except Exception as e:
-        st.error(f"⚠️ Failed to load data from database: {e}")
+        st.error(sanitize_error_message(e, "Failed to load data from database"))
         return
 
     if shipments_df.empty:

@@ -58,3 +58,24 @@ def test_reports_page_report_type_switching():
             break
     assert not at.exception
     assert not at.error
+
+
+def test_reports_page_vectorized_search_and_app_sidebar_alerts():
+    """Verify vectorized table search in Reports and sidebar alert filtering in app.py."""
+    at_rep = AppTest.from_file(str(PROJECT_ROOT / "pages/reports.py"), default_timeout=30)
+    at_rep.run()
+    for ti in at_rep.text_input:
+        if "Search" in ti.label:
+            ti.set_value("Tomato").run()
+            break
+    assert not at_rep.exception
+    assert not at_rep.error
+
+    at_app = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=30)
+    at_app.run()
+    for sb in at_app.sidebar.selectbox:
+        if sb.label == "Severity" and "Critical" in sb.options:
+            sb.set_value("Critical").run()
+            break
+    assert not at_app.exception
+    assert not at_app.error

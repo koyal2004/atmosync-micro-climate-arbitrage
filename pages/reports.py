@@ -16,7 +16,7 @@ from pathlib import Path
 
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL, DB_PATH
 from database.database import (
-    load_table, get_record_counts, init_db, save_dataframe_to_db,
+    load_table, load_tables_batch, get_record_counts, init_db, save_dataframe_to_db,
     is_database_populated, execute_query, safe_import_dataframe, TABLE_SCHEMAS
 )
 from modules.data_generator import generate_all_datasets
@@ -81,12 +81,15 @@ def render():
         "shipments", "sensor_readings", "arbitrage_opportunities", "alerts"
     ]
     load_errors = []
-    for t_name in table_names:
-        try:
-            datasets[t_name] = load_table(t_name)
-        except Exception as e:
-            load_errors.append(f"{t_name}: {e}")
-            datasets[t_name] = pd.DataFrame()
+    try:
+        datasets = load_tables_batch(table_names)
+    except Exception:
+        for t_name in table_names:
+            try:
+                datasets[t_name] = load_table(t_name)
+            except Exception as e:
+                load_errors.append(sanitize_error_message(e, f"Failed to load {t_name}"))
+                datasets[t_name] = pd.DataFrame()
 
     if load_errors:
         st.warning(f"Notice: Issues encountered loading some tables: {', '.join(load_errors)}")
@@ -250,10 +253,12 @@ def render():
     target_df = datasets.get(table_choice, pd.DataFrame())
 
     if not target_df.empty:
-        # Apply search filter across all string columns
+        # Apply vectorized column-wise search filter
         if search_filter:
             s_term = search_filter.lower().strip()
-            mask = target_df.astype(str).apply(lambda row: row.str.lower().str.contains(s_term, na=False)).any(axis=1)
+            mask = pd.Series(False, index=target_df.index)
+            for col in target_df.columns:
+                mask = mask | target_df[col].astype(str).str.lower().str.contains(s_term, na=False, regex=False)
             preview_df = target_df[mask]
         else:
             preview_df = target_df
@@ -459,7 +464,7 @@ def render():
                     )
                     st.success("Executive PDF report generated successfully!")
                 except Exception as e:
-                    st.error(f"Failed to generate PDF report: {e}")
+                    st.error(sanitize_error_message(e, "Failed to generate PDF report"))
 
         st.markdown("<br>", unsafe_allow_html=True)
         st.markdown("#### 📦 Bulk Archives & Workbooks")
@@ -475,7 +480,7 @@ def render():
                 key="dl_zip_all"
             )
         except Exception as e:
-            st.error(f"ZIP export creation error: {e}")
+            st.error(sanitize_error_message(e, "ZIP export creation error"))
 
         try:
             excel_bytes = create_excel_workbook(datasets)
@@ -488,7 +493,7 @@ def render():
                 key="dl_excel_all"
             )
         except Exception as e:
-            st.error(f"Excel export creation error: {e}")
+            st.error(sanitize_error_message(e, "Excel export creation error"))
 
     with col_d2:
         st.markdown("#### 📄 Individual Table CSV Downloads")
@@ -551,7 +556,7 @@ def render():
                     st.success(f"Database reset and successfully populated with {target_size:,} records!")
                     st.rerun()
                 except Exception as e:
-                    st.error(f"Database regeneration failed: {e}")
+                    st.error(sanitize_error_message(e, "Database regeneration failed"))
 
 
 if __name__ == "__main__":

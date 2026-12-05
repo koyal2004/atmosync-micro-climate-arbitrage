@@ -9,8 +9,8 @@ All data is generated dynamically from the SQLite database.
 import streamlit as st
 import pandas as pd
 from datetime import datetime
-from database.database import load_table
-from utils.helpers import render_kpi_card, format_currency, format_quantity, get_status_badge
+from database.database import load_tables_batch
+from utils.helpers import render_kpi_card, format_currency, format_quantity, get_status_badge, sanitize_error_message
 from utils.charts import (
     create_line_chart, create_pydeck_route_map, create_donut_chart,
     create_scatter_plot, THEME_LAYOUT
@@ -40,12 +40,13 @@ def render():
     # Load Tables from Database
     # ------------------------------------------------------------------
     try:
-        shipments_df = load_table("shipments")
-        commodities_df = load_table("commodities")
-        markets_df = load_table("markets")
-        sensor_df = load_table("sensor_readings")
+        tables = load_tables_batch(["shipments", "commodities", "markets", "sensor_readings"])
+        shipments_df = tables["shipments"]
+        commodities_df = tables["commodities"]
+        markets_df = tables["markets"]
+        sensor_df = tables["sensor_readings"]
     except Exception as e:
-        st.error(f"⚠️ Failed to load database tables: {e}")
+        st.error(sanitize_error_message(e, "Failed to load database tables"))
         return
 
     if shipments_df.empty:

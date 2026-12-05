@@ -31,7 +31,7 @@ def invalidate_table_cache(table_name: Optional[str] = None, db_path: Optional[P
         if table_name is None:
             keys_to_del = [k for k in _TABLE_CACHE if k[0] == target_str]
         else:
-            keys_to_del = [k for k in _TABLE_CACHE if k[0] == target_str and k[1] == table_name]
+            keys_to_del = [k for k in _TABLE_CACHE if k[0] == target_str and k[1] in (table_name, "__counts__")]
         for k in keys_to_del:
             _TABLE_CACHE.pop(k, None)
 
@@ -376,26 +376,47 @@ def is_database_populated(db_path: Optional[Path] = None) -> bool:
     except sqlite3.Error:
         return False
 
-def get_record_counts(db_path: Optional[Path] = None) -> Dict[str, int]:
-    """Retrieve record counts from all standard AtmoSync tables."""
+def get_record_counts(db_path: Optional[Path] = None, use_cache: bool = True) -> Dict[str, int]:
+    """Retrieve record counts from all standard AtmoSync tables using a cached single-pass query."""
     tables = [
-        "commodities", "markets", "market_prices", 
+        "commodities", "markets", "market_prices",
         "shipments", "sensor_readings", "arbitrage_opportunities", "alerts"
     ]
-    counts = {}
+    target_str = str(Path(db_path).resolve()) if db_path else str(DB_PATH.resolve())
+    cache_key = (target_str, "__counts__", None)
+
+    if use_cache:
+        with _CACHE_LOCK:
+            cached = _TABLE_CACHE.get(cache_key)
+            if cached is not None:
+                ts, cached_df = cached
+                if (time.monotonic() - ts) < _CACHE_TTL_SECONDS and not cached_df.empty:
+                    return {str(k): int(v) for k, v in cached_df.iloc[0].to_dict().items()}
+
+    counts: Dict[str, int] = {}
     try:
         with get_db_connection(db_path) as conn:
             cursor = conn.cursor()
-            for table in tables:
-                try:
-                    cursor.execute(f"SELECT COUNT(*) FROM {table}")
-                    counts[table] = cursor.fetchone()[0]
-                except sqlite3.Error:
-                    counts[table] = 0
+            union_sql = " UNION ALL ".join(
+                f"SELECT '{tbl}' AS tbl, COUNT(*) AS cnt FROM {tbl}" for tbl in tables
+            )
+            try:
+                for tbl_name, cnt in cursor.execute(union_sql).fetchall():
+                    counts[str(tbl_name)] = int(cnt)
+            except sqlite3.Error:
+                for table in tables:
+                    try:
+                        cursor.execute(f"SELECT COUNT(*) FROM {table}")
+                        counts[table] = int(cursor.fetchone()[0])
+                    except sqlite3.Error:
+                        counts[table] = 0
     except DatabaseConnectionError:
         return {table: 0 for table in tables} | {"total": 0}
 
     counts["total"] = sum(counts.values())
+    if use_cache:
+        with _CACHE_LOCK:
+            _TABLE_CACHE[cache_key] = (time.monotonic(), pd.DataFrame([counts]))
     return counts
 
 # ---------------------------------------------------------------------------
@@ -436,6 +457,51 @@ def load_table(table_name: str, limit: Optional[int] = None, db_path: Optional[P
     except Exception as e:
         logger.error(f"Error loading table '{table_name}': {e}")
         raise DatabaseQueryError(f"Failed to load table '{table_name}': {e}") from e
+
+
+def load_tables_batch(
+    table_names: List[str],
+    db_path: Optional[Path] = None,
+    use_cache: bool = True,
+) -> Dict[str, pd.DataFrame]:
+    """
+    Load multiple SQLite tables in one batch, serving cache hits immediately
+    and fetching any cache misses over a single shared SQLite connection.
+    """
+    for tbl in table_names:
+        if tbl not in VALID_TABLE_NAMES:
+            raise TableNotFoundError(f"Invalid or unauthorized table name '{tbl}'. Must be one of {VALID_TABLE_NAMES}")
+
+    target_str = str(Path(db_path).resolve()) if db_path else str(DB_PATH.resolve())
+    results: Dict[str, pd.DataFrame] = {}
+    missing: List[str] = []
+
+    if use_cache:
+        now = time.monotonic()
+        with _CACHE_LOCK:
+            for tbl in table_names:
+                cached = _TABLE_CACHE.get((target_str, tbl, None))
+                if cached is not None and (now - cached[0]) < _CACHE_TTL_SECONDS:
+                    results[tbl] = cached[1].copy()
+                else:
+                    missing.append(tbl)
+    else:
+        missing = list(table_names)
+
+    if missing:
+        try:
+            with get_db_connection(db_path) as conn:
+                for tbl in missing:
+                    df = pd.read_sql_query(f"SELECT * FROM {tbl}", conn)
+                    results[tbl] = df
+                    if use_cache:
+                        with _CACHE_LOCK:
+                            _TABLE_CACHE[(target_str, tbl, None)] = (time.monotonic(), df.copy())
+        except Exception as e:
+            logger.error(f"Error loading batch tables {missing}: {e}")
+            raise DatabaseQueryError(f"Failed to load tables: {e}") from e
+
+    return results
 
 
 def execute_query(query: str, params: tuple = (), db_path: Optional[Path] = None) -> pd.DataFrame:
@@ -689,18 +755,19 @@ def verify_referential_integrity(db_path: Optional[Path] = None) -> Dict[str, An
 # Alert CRUD Operations
 # ---------------------------------------------------------------------------
 def get_alerts(status_filter: Optional[str] = None, db_path: Optional[Path] = None) -> pd.DataFrame:
-    """Retrieve alerts with optional status filter."""
+    """Retrieve alerts with optional status filter, backed by the invalidated table cache."""
     try:
-        with get_db_connection(db_path) as conn:
-            query = "SELECT * FROM alerts"
-            params: List[Any] = []
-            if status_filter and status_filter != "All":
-                query += " WHERE status = ?"
-                params.append(status_filter)
-            query += " ORDER BY timestamp DESC"
-            df = pd.read_sql_query(query, conn, params=params)
+        df = load_table("alerts", db_path=db_path, use_cache=True)
+        if df.empty:
             return df
-    except sqlite3.Error as e:
+        if status_filter and status_filter != "All" and "status" in df.columns:
+            df = df[df["status"] == status_filter]
+        if "timestamp" in df.columns:
+            df = df.sort_values("timestamp", ascending=False).reset_index(drop=True)
+        return df
+    except DatabaseError:
+        raise
+    except Exception as e:
         logger.error(f"Failed to fetch alerts: {e}")
         raise DatabaseQueryError(f"Failed to fetch alerts: {e}") from e
 

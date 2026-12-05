@@ -23,6 +23,7 @@ from database.database import (
     is_database_populated,
     get_record_counts,
     load_table,
+    load_tables_batch,
     safe_import_dataframe,
     verify_referential_integrity,
     check_database_health,
@@ -406,3 +407,33 @@ class TestDatabaseOperationsAndErrorHandling:
         integrity = verify_referential_integrity()
         assert integrity["all_valid"] is True
         assert integrity["total_orphans"] == 0
+
+    def test_load_tables_batch_and_cached_record_counts(self, temp_db_path):
+        init_db(force_reset=True, db_path=temp_db_path)
+
+        counts_before = get_record_counts(db_path=temp_db_path)
+        assert counts_before["total"] == 0
+
+        save_dataframe_to_db(pd.DataFrame([{
+            "commodity_id": "COM-B1",
+            "commodity_name": "Onion",
+            "category": "Vegetable",
+            "base_price_per_kg": 28.0,
+            "optimal_temperature": 12.0,
+            "minimum_temperature": 8.0,
+            "maximum_temperature": 18.0,
+            "optimal_humidity": 75.0,
+            "maximum_humidity": 85.0,
+            "estimated_shelf_life_days": 30,
+            "sensitivity_level": "Low",
+        }]), "commodities", if_exists="append", db_path=temp_db_path)
+
+        # Cache must be invalidated on write
+        counts_after = get_record_counts(db_path=temp_db_path)
+        assert counts_after["commodities"] == 1
+        assert counts_after["total"] == 1
+
+        batch = load_tables_batch(["commodities", "markets", "shipments"], db_path=temp_db_path)
+        assert set(batch.keys()) == {"commodities", "markets", "shipments"}
+        assert len(batch["commodities"]) == 1
+        assert batch["markets"].empty

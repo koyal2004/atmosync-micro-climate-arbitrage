@@ -12,8 +12,8 @@ import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 
-from database.database import load_table
-from utils.helpers import render_kpi_card, format_currency, format_quantity
+from database.database import load_tables_batch
+from utils.helpers import render_kpi_card, format_currency, format_quantity, sanitize_error_message
 from utils.charts import create_bar_chart, create_line_chart, THEME_LAYOUT
 from modules.forecasting import forecast_commodity_price
 from modules.analytics import (
@@ -38,11 +38,12 @@ def render():
     )
 
     try:
-        commodities_df = load_table("commodities")
-        markets_df = load_table("markets")
-        prices_df = load_table("market_prices")
+        tables = load_tables_batch(["commodities", "markets", "market_prices"])
+        commodities_df = tables["commodities"]
+        markets_df = tables["markets"]
+        prices_df = tables["market_prices"]
     except Exception as e:
-        st.error(f"⚠️ Failed to load database tables: {e}")
+        st.error(sanitize_error_message(e, "Failed to load database tables"))
         return
 
     if commodities_df.empty or prices_df.empty:

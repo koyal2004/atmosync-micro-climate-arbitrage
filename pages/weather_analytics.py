@@ -9,8 +9,8 @@ import numpy as np
 import plotly.express as px
 import plotly.graph_objects as go
 
-from database.database import load_table
-from utils.helpers import render_kpi_card, get_status_badge
+from database.database import load_tables_batch
+from utils.helpers import render_kpi_card, get_status_badge, sanitize_error_message
 from utils.charts import (
     create_line_chart, create_scatter_plot, create_bar_chart, 
     create_donut_chart, THEME_LAYOUT
@@ -37,11 +37,12 @@ def render():
     )
 
     try:
-        sensor_df = load_table("sensor_readings")
-        shipments_df = load_table("shipments")
-        commodities_df = load_table("commodities")
+        tables = load_tables_batch(["sensor_readings", "shipments", "commodities"])
+        sensor_df = tables["sensor_readings"]
+        shipments_df = tables["shipments"]
+        commodities_df = tables["commodities"]
     except Exception as e:
-        st.error(f"⚠️ Failed to load database tables: {e}")
+        st.error(sanitize_error_message(e, "Failed to load database tables"))
         return
 
     if sensor_df.empty:
