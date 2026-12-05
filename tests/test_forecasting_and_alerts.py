@@ -16,6 +16,9 @@ from modules.alert_engine import (
     resolve_alert,
     trigger_manual_alert,
     validate_alert_payload,
+    sanitize_alerts_dataframe,
+    filter_alerts,
+    enrich_alerts_with_context,
 )
 
 
@@ -111,3 +114,74 @@ def test_alert_engine_validation_and_lifecycle(tmp_path):
     summary = get_alert_summary(all_alerts)
     assert summary == {"total": 1, "new": 0, "acknowledged": 0, "resolved": 1, "critical": 1, "warning": 0}
     assert get_alert_summary(pd.DataFrame())["total"] == 0
+
+    # Active duplicate prevention: after resolving, a new alert of the same type is allowed,
+    # while a second active alert for the same (shipment_id, alert_type) is rejected.
+    alt_id_2 = trigger_manual_alert(
+        "SHP-1", "CONT-1", "High Temperature", "Critical",
+        "Second thermal excursion", db_path=db_file
+    )
+    assert alt_id_2 != alt_id
+    with pytest.raises(ValueError, match="already exists"):
+        trigger_manual_alert(
+            "SHP-1", "CONT-1", "High Temperature", "Critical",
+            "Duplicate active alert", db_path=db_file
+        )
+
+
+def test_alert_sanitization_filtering_and_context_enrichment():
+    dirty_alerts = pd.DataFrame([
+        {
+            "alert_id": "A-1", "shipment_id": "SHP-1", "container_id": "CONT-1",
+            "alert_type": "High Temperature", "severity": "Critical",
+            "timestamp": "2026-11-21 10:00:00", "description": "Temp spike", "status": "New",
+        },
+        {
+            "alert_id": "A-1", "shipment_id": "SHP-1", "container_id": "CONT-1",
+            "alert_type": "High Temperature", "severity": "Critical",
+            "timestamp": "2026-11-21 09:00:00", "description": "Older duplicate", "status": "New",
+        },
+        {
+            "alert_id": "A-2", "shipment_id": "SHP-2", "container_id": None,
+            "alert_type": "Shipment Delay", "severity": "InvalidSev",
+            "timestamp": "2026-11-21 11:00:00", "description": None, "status": "BogusStatus",
+        },
+        {
+            "alert_id": "", "shipment_id": "SHP-3", "container_id": "CONT-3",
+            "alert_type": "High Humidity", "severity": "Warning",
+            "timestamp": "2026-11-21 12:00:00", "description": "Missing ID", "status": "New",
+        },
+    ])
+
+    clean_df, removed = sanitize_alerts_dataframe(dirty_alerts)
+    assert removed == 2
+    assert len(clean_df) == 2
+    a2 = clean_df[clean_df["alert_id"] == "A-2"].iloc[0]
+    assert a2["severity"] == "Warning"
+    assert a2["status"] == "New"
+    assert a2["container_id"] == "N/A"
+
+    # Filtering by status, severity, alert_type, shipment_id, and search query
+    assert filter_alerts(clean_df, severity="Critical")["alert_id"].tolist() == ["A-1"]
+    assert filter_alerts(clean_df, alert_type="Shipment Delay")["alert_id"].tolist() == ["A-2"]
+    assert filter_alerts(clean_df, shipment_id="SHP-1")["alert_id"].tolist() == ["A-1"]
+    assert filter_alerts(clean_df, search_query="spike")["alert_id"].tolist() == ["A-1"]
+    assert filter_alerts(clean_df, severity="Critical", shipment_id="SHP-2").empty
+
+    # Enrich with shipment, commodity, and sensor telemetry context
+    shipments = pd.DataFrame([
+        {"shipment_id": "SHP-1", "commodity_id": "C1", "shipment_status": "At Risk"},
+    ])
+    commodities = pd.DataFrame([
+        {"commodity_id": "C1", "commodity_name": "Tomato"},
+    ])
+    sensors = pd.DataFrame([
+        {"shipment_id": "SHP-1", "temperature": 19.5, "humidity": 91.0, "vibration": 0.45},
+    ])
+    enriched = enrich_alerts_with_context(clean_df, shipments, commodities, sensors)
+    row_a1 = enriched[enriched["alert_id"] == "A-1"].iloc[0]
+    row_a2 = enriched[enriched["alert_id"] == "A-2"].iloc[0]
+    assert row_a1["commodity"] == "Tomato"
+    assert row_a1["shipment_status"] == "At Risk"
+    assert "19.5°C" in row_a1["telemetry_snapshot"]
+    assert row_a2["telemetry_snapshot"] == "No telemetry"

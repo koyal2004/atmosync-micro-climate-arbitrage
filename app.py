@@ -45,6 +45,9 @@ try:
         init_db, is_database_populated, save_dataframe_to_db,
         get_record_counts, get_alerts, update_alert_status
     )
+    from modules.alert_engine import (
+        filter_alerts, sanitize_alerts_dataframe, get_alert_summary
+    )
 except ImportError as e:
     st.error(f"⚠️ Database module failed to load: {e}")
     st.stop()
@@ -255,44 +258,65 @@ with st.sidebar:
 
     # Alert Center Expander in Sidebar
     try:
-        alerts_df = get_alerts()
-        new_alerts = alerts_df[alerts_df["status"] == "New"] if not alerts_df.empty else pd.DataFrame()
-        alert_badge = f"🔴 {len(new_alerts)}" if not new_alerts.empty else "🟢 0"
+        raw_alerts_df = get_alerts()
+        alerts_df, _ = sanitize_alerts_dataframe(raw_alerts_df)
+        alert_sum = get_alert_summary(alerts_df)
+        alert_badge = f"🔴 {alert_sum['new']}" if alert_sum["new"] > 0 else "🟢 0"
 
         with st.expander(f"🔔 Live Notification Alerts ({alert_badge})"):
             if not alerts_df.empty:
-                st.caption(f"{len(new_alerts)} New • {len(alerts_df)} Total")
-                alert_status_filter = st.selectbox(
-                    "Status", ["All", "New", "Acknowledged", "Resolved"],
-                    key="sb_alert_filter",
+                st.caption(
+                    f"{alert_sum['new']} New • {alert_sum['acknowledged']} Ack • "
+                    f"{alert_sum['resolved']} Resolved ({alert_sum['critical']} Critical)"
                 )
-
-                filtered_alerts = (
-                    alerts_df
-                    if alert_status_filter == "All"
-                    else alerts_df[alerts_df["status"] == alert_status_filter]
-                )
-
-                for _, alt in filtered_alerts.head(8).iterrows():
-                    sev_color = "#DC2626" if alt["severity"] == "Critical" else "#F59E0B"
-                    desc_text = str(alt["description"])[:90]
-                    alert_html = (
-                        f'<div style="background:rgba(255,255,255,0.06); padding:8px; '
-                        f'border-radius:6px; margin-bottom:6px; border-left:3px solid {sev_color};">'
-                        f'<div style="font-size:0.75rem; font-weight:700; color:#F8FAFC;">{alt["alert_type"]}</div>'
-                        f'<div style="font-size:0.7rem; color:#CBD5E1;">{desc_text}...</div>'
-                        f'<div style="font-size:0.65rem; color:#94A3B8; margin-top:2px;">'
-                        f'Status: <b>{alt["status"]}</b> | {alt["timestamp"]}</div></div>'
+                sf1, sf2 = st.columns(2)
+                with sf1:
+                    alert_status_filter = st.selectbox(
+                        "Status", ["All", "New", "Acknowledged", "Resolved"],
+                        key="sb_alert_filter",
                     )
-                    st.markdown(alert_html, unsafe_allow_html=True)
+                with sf2:
+                    alert_sev_filter = st.selectbox(
+                        "Severity", ["All", "Critical", "Warning"],
+                        key="sb_alert_sev_filter",
+                    )
 
-                    if alt["status"] == "New":
-                        c_a, c_r = st.columns(2)
-                        with c_a:
-                            if st.button("Acknowledge", key=f"ack_{alt['alert_id']}"):
-                                update_alert_status(alt["alert_id"], "Acknowledged")
-                                st.rerun()
-                        with c_r:
+                filtered_alerts = filter_alerts(
+                    alerts_df,
+                    status=alert_status_filter,
+                    severity=alert_sev_filter,
+                )
+
+                if filtered_alerts.empty:
+                    st.info("No alerts match the selected filters.")
+                else:
+                    for _, alt in filtered_alerts.head(8).iterrows():
+                        sev_color = "#DC2626" if alt["severity"] == "Critical" else "#F59E0B"
+                        desc_text = str(alt["description"])[:90]
+                        alert_html = (
+                            f'<div style="background:rgba(255,255,255,0.06); padding:8px; '
+                            f'border-radius:6px; margin-bottom:6px; border-left:3px solid {sev_color};">'
+                            f'<div style="font-size:0.75rem; font-weight:700; color:#F8FAFC;">'
+                            f'{alt["alert_type"]} ({alt["severity"]})</div>'
+                            f'<div style="font-size:0.68rem; color:#2DD4BF;">'
+                            f'Shipment: {alt["shipment_id"]} • {alt["container_id"]}</div>'
+                            f'<div style="font-size:0.7rem; color:#CBD5E1;">{desc_text}...</div>'
+                            f'<div style="font-size:0.65rem; color:#94A3B8; margin-top:2px;">'
+                            f'Status: <b>{alt["status"]}</b> | {alt["timestamp"]}</div></div>'
+                        )
+                        st.markdown(alert_html, unsafe_allow_html=True)
+
+                        if alt["status"] == "New":
+                            c_a, c_r = st.columns(2)
+                            with c_a:
+                                if st.button("Acknowledge", key=f"ack_{alt['alert_id']}"):
+                                    update_alert_status(alt["alert_id"], "Acknowledged")
+                                    st.rerun()
+                            with c_r:
+                                if st.button("Resolve", key=f"res_{alt['alert_id']}"):
+                                    update_alert_status(alt["alert_id"], "Resolved")
+                                    st.rerun()
+                        elif alt["status"] == "Acknowledged":
                             if st.button("Resolve", key=f"res_{alt['alert_id']}"):
                                 update_alert_status(alt["alert_id"], "Resolved")
                                 st.rerun()

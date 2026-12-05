@@ -21,7 +21,15 @@ from modules.analytics import (
     compute_shipment_performance_analytics,
     compute_period_comparison,
 )
-from modules.alert_engine import fetch_active_alerts, get_alert_summary
+from modules.alert_engine import (
+    acknowledge_alert,
+    enrich_alerts_with_context,
+    fetch_active_alerts,
+    filter_alerts,
+    get_alert_summary,
+    resolve_alert,
+    sanitize_alerts_dataframe,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -559,15 +567,91 @@ def render():
             )
         st.info("Open **Reports and Data Management** in the sidebar for Excel (.xlsx), PDF, and ZIP archives.")
 
-    # Operational Alert Center Summary
+    # Operational Alert Center
     try:
-        all_alerts_df = fetch_active_alerts("All")
+        raw_alerts_df = fetch_active_alerts("All")
+        all_alerts_df, _ = sanitize_alerts_dataframe(raw_alerts_df)
         alert_sum = get_alert_summary(all_alerts_df)
-        st.caption(
-            f"🔔 **Operational Alert Center:** {alert_sum['total']:,} total alerts "
+        with st.expander(
+            f"🔔 Operational Alert Center: {alert_sum['total']:,} Total "
             f"({alert_sum['new']:,} New • {alert_sum['acknowledged']:,} Acknowledged • "
-            f"{alert_sum['resolved']:,} Resolved | {alert_sum['critical']:,} Critical)"
-        )
+            f"{alert_sum['resolved']:,} Resolved | {alert_sum['critical']:,} Critical)",
+            expanded=False,
+        ):
+            if all_alerts_df.empty:
+                st.info("No operational alerts recorded.")
+            else:
+                af1, af2, af3, af4 = st.columns(4)
+                with af1:
+                    ed_status = st.selectbox("Alert Status", ["All", "New", "Acknowledged", "Resolved"], key="exec_alt_status")
+                with af2:
+                    ed_sev = st.selectbox("Severity", ["All", "Critical", "Warning"], key="exec_alt_sev")
+                with af3:
+                    type_opts = ["All"] + sorted(all_alerts_df["alert_type"].dropna().unique().tolist())
+                    ed_type = st.selectbox("Alert Type", type_opts, key="exec_alt_type")
+                with af4:
+                    ship_opts = ["All"] + sorted(all_alerts_df["shipment_id"].dropna().unique().tolist())
+                    ed_ship = st.selectbox("Shipment ID", ship_opts, key="exec_alt_ship")
+
+                filtered_exec_alerts = filter_alerts(
+                    all_alerts_df,
+                    status=ed_status,
+                    severity=ed_sev,
+                    alert_type=ed_type,
+                    shipment_id=ed_ship,
+                )
+                if filtered_exec_alerts.empty:
+                    st.info("No alerts match the selected filters.")
+                else:
+                    enriched_alerts = enrich_alerts_with_context(
+                        filtered_exec_alerts,
+                        shipments_df=shipments_df,
+                        commodities_df=commodities_df,
+                        sensor_df=sensor_df,
+                    )
+                    disp_cols = [
+                        c for c in (
+                            "alert_id", "shipment_id", "commodity", "shipment_status",
+                            "alert_type", "severity", "status", "telemetry_snapshot",
+                            "timestamp", "description"
+                        )
+                        if c in enriched_alerts.columns
+                    ]
+                    st.dataframe(
+                        enriched_alerts[disp_cols].head(50).rename(columns={
+                            "alert_id": "Alert ID",
+                            "shipment_id": "Shipment ID",
+                            "commodity": "Commodity",
+                            "shipment_status": "Shipment Status",
+                            "alert_type": "Alert Type",
+                            "severity": "Severity",
+                            "status": "Status",
+                            "telemetry_snapshot": "Sensor Telemetry",
+                            "timestamp": "Timestamp",
+                            "description": "Description",
+                        }),
+                        width="stretch",
+                        height=230,
+                    )
+                    actionable = enriched_alerts[enriched_alerts["status"].isin(["New", "Acknowledged"])]
+                    if not actionable.empty:
+                        ac1, ac2, ac3 = st.columns([2.0, 1.0, 1.0])
+                        with ac1:
+                            sel_alt_id = st.selectbox(
+                                "Manage Active Alert",
+                                actionable["alert_id"].tolist(),
+                                key="exec_manage_alert_id",
+                            )
+                        with ac2:
+                            st.write("")
+                            if st.button("Acknowledge Alert", key="exec_btn_ack", width="stretch"):
+                                acknowledge_alert(sel_alt_id)
+                                st.rerun()
+                        with ac3:
+                            st.write("")
+                            if st.button("Resolve Alert", key="exec_btn_res", width="stretch"):
+                                resolve_alert(sel_alt_id)
+                                st.rerun()
     except Exception:
         pass
 
