@@ -350,17 +350,26 @@ def render():
         s_row = filtered_risk[filtered_risk["shipment_id"] == sel_risk_ship].iloc[0]
         ex_c1, ex_c2, ex_c3, ex_c4, ex_c5 = st.columns(5)
         with ex_c1:
-            st.metric("Temperature Score", f"{s_row['temperature_score']} / 50", f"Avg {s_row['average_temperature']}°C")
+            st.metric("Temperature Score", f"{s_row['temperature_score']} / 50", f"Avg {s_row['average_temperature']}°C (Safe: {s_row.get('safe_temp_range', 'N/A')})")
         with ex_c2:
-            st.metric("Humidity Score", f"{s_row['humidity_score']} / 25", f"Avg {s_row['average_humidity']}%")
+            st.metric("Humidity Score", f"{s_row['humidity_score']} / 25", f"Avg {s_row['average_humidity']}% (Max: ≤{s_row.get('max_humidity_limit', 95):.0f}%)")
         with ex_c3:
             st.metric("Vibration Score", f"{s_row['vibration_score']} / 15", f"Avg {s_row['average_vibration']}g")
         with ex_c4:
-            st.metric("Sensitivity Weight", f"{s_row['sensitivity_weight']}x", f"{s_row['sensitivity_level']} tier")
+            st.metric("Transit & Shelf Life", f"{s_row.get('transit_days', 1.0)}d transit", f"Rem: {s_row['estimated_remaining_shelf_life']}d ({s_row['sensitivity_weight']}x)")
         with ex_c5:
             st.metric("Composite Risk", f"{s_row['risk_score']} / 100", f"{s_row['risk_category']} tier")
 
-        st.info(f"**Calculation Explanation:** {s_row['risk_explanation']}\n\n**Recommended Action:** {s_row['recommended_action']}")
+        telemetry_badge = (
+            "Simulated sensor telemetry observed"
+            if s_row.get("has_sensor_telemetry", True)
+            else "No sensor telemetry — baseline commodity envelope assumed"
+        )
+        st.info(
+            f"**Telemetry Source:** {telemetry_badge}\n\n"
+            f"**Calculation Explanation:** {s_row['risk_explanation']}\n\n"
+            f"**Recommended Action:** {s_row['recommended_action']}"
+        )
 
     # ------------------------------------------------------------------
     # Spoilage Risk Registry Table (Full Specification Display)

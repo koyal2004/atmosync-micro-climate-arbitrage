@@ -268,3 +268,59 @@ def test_env_loading_and_error_sanitization(tmp_path, monkeypatch):
     assert "secret_abc" not in safe
     assert "<local-path>" in safe
     assert "<redacted>" in safe
+
+
+def test_risk_engine_determinism_missing_sensors_and_duration(controlled_commodities):
+    """Verify deterministic At Risk floor, NaN/None sensor resilience, and date-based duration."""
+    shipments = pd.DataFrame([
+        {
+            "shipment_id": "SHP-ATRISK",
+            "container_id": "C-1",
+            "commodity_id": "COM-CRIT",
+            "source_market_id": "M1",
+            "destination_market_id": "M2",
+            "departure_date": "2026-11-10",
+            "expected_arrival_date": "2026-11-15",  # 5 days duration
+            "distance_km": 200.0,
+            "quantity_kg": 1000.0,
+            "shipment_status": "At Risk",
+            "initial_quality_percentage": None,
+        },
+        {
+            "shipment_id": "SHP-NANSNS",
+            "container_id": "C-2",
+            "commodity_id": "COM-LOW",
+            "source_market_id": "M1",
+            "destination_market_id": "M2",
+            "departure_date": "2026-11-10",
+            "expected_arrival_date": "2026-11-11",  # 1 day duration
+            "distance_km": None,
+            "quantity_kg": 1000.0,
+            "shipment_status": "In Transit",
+            "initial_quality_percentage": 96.0,
+        },
+    ])
+    sensors = pd.DataFrame([
+        {"shipment_id": "SHP-ATRISK", "temperature": 10.0, "humidity": 88.0, "vibration": 0.4},
+        {"shipment_id": "SHP-NANSNS", "temperature": float("nan"), "humidity": None, "vibration": "bad"},
+    ])
+
+    r1 = calculate_shipment_risk(shipments, controlled_commodities, sensors)
+    r2 = calculate_shipment_risk(shipments, controlled_commodities, sensors)
+    assert r1["risk_score"].tolist() == r2["risk_score"].tolist()
+
+    at_risk = r1[r1["shipment_id"] == "SHP-ATRISK"].iloc[0]
+    assert at_risk["risk_score"] == 68.0
+    assert at_risk["transit_days"] == 5.0
+    assert at_risk["safe_temp_range"] == "8–13°C"
+    assert bool(at_risk["has_sensor_telemetry"]) is True
+
+    nan_sns = r1[r1["shipment_id"] == "SHP-NANSNS"].iloc[0]
+    assert pd.notna(nan_sns["risk_score"])
+    assert bool(nan_sns["has_sensor_telemetry"]) is False
+    assert "No sensor telemetry available" in nan_sns["risk_explanation"]
+
+    # None sensor_df and empty commodities_df should not crash
+    r_none = calculate_shipment_risk(shipments.head(1), pd.DataFrame(), None)
+    assert len(r_none) == 1
+    assert pd.notna(r_none.iloc[0]["risk_score"])
