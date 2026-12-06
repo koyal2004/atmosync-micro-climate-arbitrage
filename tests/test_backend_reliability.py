@@ -3,6 +3,7 @@ Unit tests for Commit 1: Backend Reliability, Database Optimization,
 Safe CSV Upload Validation, and Duplicate-Safe Import Pipelines.
 """
 
+import io
 import sqlite3
 import pytest
 import pandas as pd
@@ -18,7 +19,7 @@ from database.database import (
     get_connection,
     invalidate_table_cache,
 )
-from modules.data_cleaning import validate_uploaded_csv
+from modules.data_cleaning import validate_uploaded_csv, build_csv_template
 
 
 @pytest.fixture
@@ -189,3 +190,37 @@ def test_database_health_check(isolated_db):
     assert health["integrity_ok"] is True
     assert health["foreign_keys_enabled"] is True
     assert health["missing_tables"] == []
+
+
+def test_csv_upload_extension_normalization_and_template():
+    # Unsupported file extension rejected
+    fake_xlsx = io.BytesIO(b"PK\x03\x04dummy")
+    fake_xlsx.name = "bad_upload.xlsx"
+    res_bad_ext = validate_uploaded_csv(fake_xlsx, "commodities")
+    assert res_bad_ext["is_valid"] is False
+    assert any("unsupported file format" in e.lower() for e in res_bad_ext["errors"])
+
+    # Column normalization + extra column warning + existing key conflict summary
+    csv_payload = io.BytesIO((
+        "Commodity ID,Commodity Name,category,base_price_per_kg,optimal_temperature,"
+        "minimum_temperature,maximum_temperature,optimal_humidity,maximum_humidity,"
+        "estimated_shelf_life_days,sensitivity_level,extra_notes\n"
+        "COM-10,Onion,Vegetable,30,15,10,20,70,75,30,Low,ignored\n"
+        "COM-11,Garlic,Vegetable,80,15,10,20,65,75,45,Low,ignored\n"
+    ).encode("utf-8"))
+    csv_payload.name = "commodities.csv"
+    ref_data = {"commodities": pd.DataFrame([{"commodity_id": "COM-10"}])}
+
+    res_ok = validate_uploaded_csv(csv_payload, "commodities", reference_data=ref_data)
+    assert res_ok["is_valid"] is True
+    assert res_ok["summary"]["existing_key_conflicts"] == 1
+    assert res_ok["summary"]["new_records"] == 1
+    assert res_ok["summary"]["extra_columns"] == ["extra_notes"]
+    assert any("normalized" in w.lower() for w in res_ok["warnings"])
+    assert any("ignored" in w.lower() for w in res_ok["warnings"])
+
+    # Template generation
+    tpl = build_csv_template("commodities").decode("utf-8")
+    assert "commodity_id,commodity_name,category" in tpl
+    with pytest.raises(ValueError):
+        build_csv_template("nonexistent_table")

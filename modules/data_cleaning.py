@@ -543,11 +543,21 @@ def validate_uploaded_csv(
             "clean_rows": 0,
             "dropped_rows": 0,
             "missing_columns": [],
+            "extra_columns": [],
+            "existing_key_conflicts": 0,
+            "new_records": 0,
         }
     }
 
     if target_table not in TABLE_SCHEMAS:
         result["errors"].append(f"Unsupported target table '{target_table}'.")
+        return result
+
+    file_name = getattr(file_source, "name", None)
+    if file_name and not str(file_name).lower().endswith(".csv"):
+        result["errors"].append(
+            f"Unsupported file format '{file_name}'. Please upload a .csv file."
+        )
         return result
 
     schema = TABLE_SCHEMAS[target_table]
@@ -600,9 +610,22 @@ def validate_uploaded_csv(
         return result
 
     raw_df.columns = [str(c).strip() for c in raw_df.columns]
+    # Normalize case/space variations (e.g. "Commodity ID" -> "commodity_id")
+    allowed_schema_cols = set(required_cols) | {"is_synthetic"}
+    normalized_map = {}
+    for col in raw_df.columns:
+        cand = col.lower().replace(" ", "_").replace("-", "_")
+        if col not in allowed_schema_cols and cand in allowed_schema_cols:
+            normalized_map[col] = cand
+    if normalized_map:
+        raw_df = raw_df.rename(columns=normalized_map)
+        result["warnings"].append(
+            f"Normalized column header(s): {', '.join(f'{k} -> {v}' for k, v in normalized_map.items())}."
+        )
+
     result["summary"]["raw_rows"] = len(raw_df)
 
-    # 3. Check required columns
+    # 3. Check required & extra columns
     missing_cols = [c for c in required_cols if c not in raw_df.columns]
     if missing_cols:
         result["summary"]["missing_columns"] = missing_cols
@@ -610,6 +633,13 @@ def validate_uploaded_csv(
             f"Missing required column(s) for '{target_table}': {', '.join(missing_cols)}"
         )
         return result
+
+    extra_cols = [c for c in raw_df.columns if c not in allowed_schema_cols]
+    if extra_cols:
+        result["summary"]["extra_columns"] = extra_cols
+        result["warnings"].append(
+            f"Ignored {len(extra_cols)} unrecognized column(s): {', '.join(extra_cols)}"
+        )
 
     # 4. Check null or duplicate primary keys before cleaning
     null_pks = int(raw_df[pk_col].isnull().sum())
@@ -640,7 +670,27 @@ def validate_uploaded_csv(
             f"Filtered out {fk_dropped} record(s) due to unmatched foreign key references."
         )
 
+    if reference_data and target_table in reference_data and not reference_data[target_table].empty:
+        existing_df = reference_data[target_table]
+        if pk_col in existing_df.columns:
+            existing_pks = set(existing_df[pk_col].astype(str))
+            conflicts = int(cleaned_df[pk_col].astype(str).isin(existing_pks).sum())
+            result["summary"]["existing_key_conflicts"] = conflicts
+            result["summary"]["new_records"] = int(len(cleaned_df) - conflicts)
+        else:
+            result["summary"]["new_records"] = int(len(cleaned_df))
+    else:
+        result["summary"]["new_records"] = int(len(cleaned_df))
+
     result["is_valid"] = True
     result["df"] = cleaned_df
     return result
+
+
+def build_csv_template(target_table: str) -> bytes:
+    """Return a UTF-8 CSV header template for a supported AtmoSync table."""
+    if target_table not in TABLE_SCHEMAS:
+        raise ValueError(f"Unsupported table '{target_table}'.")
+    cols = TABLE_SCHEMAS[target_table]["required_cols"]
+    return pd.DataFrame(columns=cols).to_csv(index=False).encode("utf-8")
 

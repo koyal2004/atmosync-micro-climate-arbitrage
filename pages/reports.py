@@ -23,7 +23,7 @@ from modules.data_generator import generate_all_datasets
 from modules.data_cleaning import (
     run_comprehensive_validation, get_data_quality_dataframe,
     clean_and_preprocess_all, validate_cross_table_relationships,
-    validate_uploaded_csv
+    validate_uploaded_csv, build_csv_template,
 )
 from modules.risk_engine import calculate_shipment_risk, get_risk_summary
 from modules.arbitrage_engine import evaluate_arbitrage_opportunities
@@ -180,6 +180,9 @@ def render():
 
     with st.expander("📤 Upload & Validate External CSV Dataset (Safe Import)", expanded=False):
         st.caption("Upload a CSV file for schema validation, sanitization, and duplicate-safe import into SQLite.")
+        if "last_csv_import_feedback" in st.session_state:
+            st.success(st.session_state.pop("last_csv_import_feedback"))
+
         up_c1, up_c2 = st.columns([1.2, 1.8])
         with up_c1:
             target_tbl = st.selectbox(
@@ -193,6 +196,13 @@ def render():
                 ["skip_duplicates", "upsert"],
                 format_func=lambda m: "Skip Existing Primary Keys" if m == "skip_duplicates" else "Update / Upsert Existing Keys",
                 key="csv_upload_mode"
+            )
+            st.download_button(
+                label=f"📄 Download `{target_tbl}` CSV Template",
+                data=build_csv_template(target_tbl),
+                file_name=f"atmosync_{target_tbl}_template.csv",
+                mime="text/csv",
+                key=f"dl_csv_template_{target_tbl}",
             )
         with up_c2:
             req_cols = TABLE_SCHEMAS[target_tbl]["required_cols"]
@@ -212,15 +222,22 @@ def render():
 
             if validation_res["is_valid"]:
                 clean_preview = validation_res["df"]
+                v_sum = validation_res["summary"]
                 st.success(
                     f"✅ CSV validation passed: {len(clean_preview):,} valid record(s) ready for import "
-                    f"(from {validation_res['summary']['raw_rows']:,} raw rows)."
+                    f"(New: {v_sum.get('new_records', len(clean_preview)):,} • "
+                    f"Existing key conflicts: {v_sum.get('existing_key_conflicts', 0):,} • "
+                    f"Raw rows: {v_sum['raw_rows']:,})."
                 )
                 st.dataframe(clean_preview.head(10), width="stretch")
                 if st.button("💾 Confirm Safe Import to SQLite", key="btn_confirm_csv_import", type="primary"):
                     imp_res = safe_import_dataframe(clean_preview, target_tbl, mode=import_mode)
                     if imp_res["status"] == "success":
-                        st.success(f"✅ {imp_res['message']} (Skipped duplicates: {imp_res.get('skipped_duplicates', 0)})")
+                        st.session_state["last_csv_import_feedback"] = (
+                            f"✅ {imp_res['message']} "
+                            f"(Skipped duplicates: {imp_res.get('skipped_duplicates', 0)}, "
+                            f"Updated: {imp_res.get('updated', 0)})"
+                        )
                         st.rerun()
                     else:
                         st.error(f"❌ {imp_res['message']}")
@@ -263,7 +280,31 @@ def render():
         else:
             preview_df = target_df
 
-        st.caption(f"Showing {min(len(preview_df), row_limit):,} of {len(preview_df):,} matched rows (Total table rows: {len(target_df):,}).")
+        pv_c1, pv_c2 = st.columns([2.2, 1.0])
+        with pv_c1:
+            selected_cols = st.multiselect(
+                "Columns to Preview:",
+                options=list(preview_df.columns),
+                default=list(preview_df.columns),
+                key=f"report_cols_{table_choice}",
+            )
+        with pv_c2:
+            sort_col_choice = st.selectbox(
+                "Sort By:",
+                options=["(Default Order)"] + list(preview_df.columns),
+                index=0,
+                key=f"report_sort_{table_choice}",
+            )
+
+        if sort_col_choice != "(Default Order)" and sort_col_choice in preview_df.columns:
+            preview_df = preview_df.sort_values(by=sort_col_choice, ascending=False, na_position="last")
+        if selected_cols:
+            preview_df = preview_df[selected_cols]
+
+        st.caption(
+            f"Showing {min(len(preview_df), row_limit):,} of {len(preview_df):,} matched rows "
+            f"(Total table rows: {len(target_df):,} • Columns: {len(preview_df.columns)})."
+        )
         st.dataframe(preview_df.head(row_limit), width="stretch", height=280)
 
         # Download Filtered View Button
