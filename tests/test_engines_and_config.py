@@ -15,6 +15,7 @@ from modules.risk_engine import (
 )
 from modules.arbitrage_engine import (
     evaluate_arbitrage_opportunities,
+    filter_arbitrage_opportunities,
     generate_recommendation_matrix,
 )
 from config.settings import _load_env_file, _get_int_env
@@ -324,3 +325,52 @@ def test_risk_engine_determinism_missing_sensors_and_duration(controlled_commodi
     r_none = calculate_shipment_risk(shipments.head(1), pd.DataFrame(), None)
     assert len(r_none) == 1
     assert pd.notna(r_none.iloc[0]["risk_score"])
+
+
+def test_arbitrage_determinism_invalid_prices_explanations_and_filtering(controlled_commodities):
+    """Verify deterministic arbitrage math, invalid price/coord resilience, explanations, and filtering."""
+    markets = pd.DataFrame([
+        {"market_id": "M1", "market_name": "Origin Mandi", "state": "TN", "latitude": 13.08, "longitude": 80.27},
+        {"market_id": "M2", "market_name": "Scheduled Mandi", "state": "KA", "latitude": 12.97, "longitude": 77.59},
+        {"market_id": "M3", "market_name": "High Price Mandi", "state": "MH", "latitude": 19.07, "longitude": 72.87},
+        {"market_id": "M4", "market_name": "Low Price Mandi", "state": "AP", "latitude": float("nan"), "longitude": float("nan")},
+    ])
+    shipments = pd.DataFrame([
+        {
+            "shipment_id": "SHP-ARB1", "container_id": "C-1", "commodity_id": "COM-CRIT",
+            "source_market_id": "M1", "destination_market_id": "M2",
+            "quantity_kg": 2000.0, "shipment_status": "In Transit",
+        },
+        {
+            "shipment_id": "SHP-BADQTY", "container_id": "C-2", "commodity_id": "COM-CRIT",
+            "source_market_id": "M1", "destination_market_id": "M2",
+            "quantity_kg": -10.0, "shipment_status": "In Transit",
+        },
+    ])
+    prices = pd.DataFrame([
+        {"commodity_id": "COM-CRIT", "market_id": "M1", "modal_price": 30.0},
+        {"commodity_id": "COM-CRIT", "market_id": "M2", "modal_price": 40.0},
+        {"commodity_id": "COM-CRIT", "market_id": "M3", "modal_price": 65.0},
+        {"commodity_id": "COM-CRIT", "market_id": "M4", "modal_price": 25.0},
+        {"commodity_id": "COM-CRIT", "market_id": "M3", "modal_price": -999.0},  # Invalid price ignored
+    ])
+    risk_df = pd.DataFrame([{"shipment_id": "SHP-ARB1", "estimated_quality_loss_pct": 2.0}])
+
+    a1 = evaluate_arbitrage_opportunities(shipments, controlled_commodities, markets, prices, risk_df)
+    a2 = evaluate_arbitrage_opportunities(shipments, controlled_commodities, markets, prices, risk_df)
+    assert a1.equals(a2)
+    assert set(a1["shipment_id"]) == {"SHP-ARB1"}
+    assert a1["estimated_net_benefit"].notna().all()
+
+    high_row = a1[a1["alternative_market_id"] == "M3"].iloc[0]
+    low_row = a1[a1["alternative_market_id"] == "M4"].iloc[0]
+    assert bool(high_row["is_profitable"]) is True
+    assert high_row["decision_explanation"].startswith("Recommended")
+    assert high_row["price_data_source"] == "Observed Mandi Price"
+    assert bool(low_row["is_profitable"]) is False
+    assert low_row["decision_explanation"].startswith("Rejected")
+
+    only_prof = filter_arbitrage_opportunities(a1, profitability="Only Profitable (Net Benefit > 0)")
+    assert only_prof["alternative_market_id"].tolist() == ["M3"]
+    only_unprof = filter_arbitrage_opportunities(a1, destination_market="Low Price Mandi", profitability="Unprofitable Only (Net Benefit ≤ 0)")
+    assert only_unprof["alternative_market_id"].tolist() == ["M4"]

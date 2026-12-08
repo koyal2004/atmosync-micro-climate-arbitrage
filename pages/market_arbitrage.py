@@ -21,7 +21,11 @@ from utils.charts import (
     create_pydeck_route_map, THEME_LAYOUT
 )
 from modules.risk_engine import calculate_shipment_risk
-from modules.arbitrage_engine import evaluate_arbitrage_opportunities, generate_recommendation_matrix
+from modules.arbitrage_engine import (
+    evaluate_arbitrage_opportunities,
+    filter_arbitrage_opportunities,
+    generate_recommendation_matrix,
+)
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
 
@@ -83,18 +87,14 @@ def render():
     profit_options = ["All Opportunities", "Only Profitable (Net Benefit > 0)", "Unprofitable Only (Net Benefit ≤ 0)"]
     selected_profit = st.sidebar.selectbox("Profitability Filter", profit_options, index=0, key="arb_profit_select")
 
-    # Apply Filters
-    filtered_arb = arb_df.copy()
-    if selected_comm != "All Commodities":
-        filtered_arb = filtered_arb[filtered_arb["commodity_name"] == selected_comm]
-    if selected_source != "All Sources":
-        filtered_arb = filtered_arb[filtered_arb["source_market_name"] == selected_source]
-    if selected_dest != "All Destinations":
-        filtered_arb = filtered_arb[filtered_arb["alternative_market_name"] == selected_dest]
-    if selected_profit == "Only Profitable (Net Benefit > 0)":
-        filtered_arb = filtered_arb[filtered_arb["is_profitable"] == True]
-    elif selected_profit == "Unprofitable Only (Net Benefit ≤ 0)":
-        filtered_arb = filtered_arb[filtered_arb["is_profitable"] == False]
+    # Apply Filters via centralized helper
+    filtered_arb = filter_arbitrage_opportunities(
+        arb_df,
+        commodity=selected_comm,
+        source_market=selected_source,
+        destination_market=selected_dest,
+        profitability=selected_profit,
+    )
 
     if filtered_arb.empty:
         st.warning("⚠️ No arbitrage opportunities match your selected filter criteria. Please broaden your selection.")
@@ -212,6 +212,31 @@ def render():
         )
     else:
         st.info("No positive-net-benefit opportunity was identified among the filtered consignments.")
+
+    if "decision_explanation" in filtered_arb.columns:
+        with st.expander("🔍 Recommended vs. Rejected Scenario Explanations (Cost & Margin Breakdown)", expanded=False):
+            exp_df = filtered_arb.sort_values("estimated_net_benefit", ascending=False)[[
+                c for c in (
+                    "shipment_id", "commodity_name", "source_market_name",
+                    "alternative_market_name", "recommendation_status",
+                    "price_data_source", "estimated_net_benefit", "decision_explanation"
+                )
+                if c in filtered_arb.columns
+            ]].head(30)
+            st.dataframe(
+                exp_df.rename(columns={
+                    "shipment_id": "Shipment ID",
+                    "commodity_name": "Commodity",
+                    "source_market_name": "Source Market",
+                    "alternative_market_name": "Target Mandi",
+                    "recommendation_status": "Decision Tier",
+                    "price_data_source": "Price Source",
+                    "estimated_net_benefit": "Net Benefit (₹)",
+                    "decision_explanation": "Decision Explanation",
+                }),
+                width="stretch",
+                height=240,
+            )
 
     # ------------------------------------------------------------------
     # Visual Analytics Suite (Plotly Charts)
