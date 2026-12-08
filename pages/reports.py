@@ -23,7 +23,7 @@ from modules.data_generator import generate_all_datasets
 from modules.data_cleaning import (
     run_comprehensive_validation, get_data_quality_dataframe,
     clean_and_preprocess_all, validate_cross_table_relationships,
-    validate_uploaded_csv, build_csv_template,
+    validate_uploaded_csv, build_csv_template, identify_orphan_records,
 )
 from modules.risk_engine import calculate_shipment_risk, get_risk_summary
 from modules.arbitrage_engine import evaluate_arbitrage_opportunities
@@ -167,6 +167,12 @@ def render():
         st.markdown(render_kpi_card("Date & Range Audits", f"{val_report['date_violations'] + val_report['range_violations']}", "Temporal & numeric bounds", delta="Zero Inversions" if (val_report['date_violations'] + val_report['range_violations']) == 0 else "Violations Flagged", delta_color="positive" if (val_report['date_violations'] + val_report['range_violations']) == 0 else "negative", icon="⏱️"), unsafe_allow_html=True)
 
     st.dataframe(quality_df, width="stretch")
+
+    if not rel_report["all_valid"]:
+        orphans_df = identify_orphan_records(datasets, limit=25)
+        if not orphans_df.empty:
+            with st.expander(f"🔎 Inspect Identified Orphan / Mismatched Records ({len(orphans_df)} shown)", expanded=False):
+                st.dataframe(orphans_df, width="stretch", height=200)
 
     btn_c1, btn_c2 = st.columns([1.5, 2.5])
     with btn_c1:

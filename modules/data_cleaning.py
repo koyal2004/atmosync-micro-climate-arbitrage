@@ -376,6 +376,51 @@ def validate_cross_table_relationships(datasets: Dict[str, pd.DataFrame]) -> Dic
     return report
 
 
+def identify_orphan_records(datasets: Dict[str, pd.DataFrame], limit: int = 50) -> pd.DataFrame:
+    """
+    Identify specific orphan or mismatched relational records across shipments,
+    market_prices, sensor_readings, arbitrage_opportunities, and alerts.
+    """
+    comm_df = datasets.get("commodities", pd.DataFrame())
+    mkt_df = datasets.get("markets", pd.DataFrame())
+    ship_df = datasets.get("shipments", pd.DataFrame())
+    sensor_df = datasets.get("sensor_readings", pd.DataFrame())
+    price_df = datasets.get("market_prices", pd.DataFrame())
+    arb_df = datasets.get("arbitrage_opportunities", pd.DataFrame())
+    alerts_df = datasets.get("alerts", pd.DataFrame())
+
+    valid_comms = set(comm_df["commodity_id"]) if not comm_df.empty and "commodity_id" in comm_df.columns else set()
+    valid_mkts = set(mkt_df["market_id"]) if not mkt_df.empty and "market_id" in mkt_df.columns else set()
+    valid_ships = set(ship_df["shipment_id"]) if not ship_df.empty and "shipment_id" in ship_df.columns else set()
+
+    orphans: List[Dict[str, str]] = []
+
+    def _collect(df: pd.DataFrame, tbl: str, pk_col: str, fk_col: str, valid_set: set, rel_label: str):
+        if df.empty or pk_col not in df.columns or fk_col not in df.columns or not valid_set:
+            return
+        bad = df[~df[fk_col].isin(valid_set)]
+        for _, row in bad.head(limit).iterrows():
+            orphans.append({
+                "table": tbl,
+                "record_id": str(row.get(pk_col, "UNKNOWN")),
+                "relationship": rel_label,
+                "missing_reference": str(row.get(fk_col, "NULL")),
+            })
+
+    _collect(ship_df, "shipments", "shipment_id", "commodity_id", valid_comms, "shipments.commodity_id -> commodities")
+    _collect(ship_df, "shipments", "shipment_id", "source_market_id", valid_mkts, "shipments.source_market_id -> markets")
+    _collect(ship_df, "shipments", "shipment_id", "destination_market_id", valid_mkts, "shipments.destination_market_id -> markets")
+    _collect(sensor_df, "sensor_readings", "sensor_id", "shipment_id", valid_ships, "sensor_readings.shipment_id -> shipments")
+    _collect(price_df, "market_prices", "price_id", "commodity_id", valid_comms, "market_prices.commodity_id -> commodities")
+    _collect(price_df, "market_prices", "price_id", "market_id", valid_mkts, "market_prices.market_id -> markets")
+    _collect(arb_df, "arbitrage_opportunities", "opportunity_id", "shipment_id", valid_ships, "arbitrage.shipment_id -> shipments")
+    _collect(alerts_df, "alerts", "alert_id", "shipment_id", valid_ships, "alerts.shipment_id -> shipments")
+
+    if not orphans:
+        return pd.DataFrame(columns=["table", "record_id", "relationship", "missing_reference"])
+    return pd.DataFrame(orphans[:limit])
+
+
 def run_comprehensive_validation(datasets: Dict[str, pd.DataFrame]) -> Dict[str, Any]:
     """
     Validates all tables across foreign keys, null checks, duplicates,
@@ -402,13 +447,20 @@ def run_comprehensive_validation(datasets: Dict[str, pd.DataFrame]) -> Dict[str,
         "details": []
     }
 
-    # Helper: Check duplicates and nulls
+    # Helper: Check duplicates, nulls, and synthetic provenance
+    total_synthetic = 0
     for name, df in datasets.items():
-        if df.empty:
+        if df is None or df.empty:
             continue
         null_count = int(df.isnull().sum().sum())
         pk_col = df.columns[0]
         dup_count = int(df.duplicated(subset=[pk_col]).sum())
+        synth_count = (
+            int((pd.to_numeric(df["is_synthetic"], errors="coerce").fillna(0) == 1).sum())
+            if "is_synthetic" in df.columns
+            else len(df)
+        )
+        total_synthetic += synth_count
 
         results["null_value_counts"] += null_count
         results["duplicate_counts"] += dup_count
@@ -417,7 +469,8 @@ def run_comprehensive_validation(datasets: Dict[str, pd.DataFrame]) -> Dict[str,
             "record_count": len(df),
             "columns": list(df.columns),
             "null_cells": null_count,
-            "duplicate_pks": dup_count
+            "duplicate_pks": dup_count,
+            "synthetic_records": synth_count,
         }
 
     # Categorical Checks
@@ -500,6 +553,12 @@ def run_comprehensive_validation(datasets: Dict[str, pd.DataFrame]) -> Dict[str,
     )
     results["is_valid"] = (total_issues == 0)
     results["total_records"] = sum(s["record_count"] for s in results["table_summaries"].values())
+    results["synthetic_records"] = total_synthetic
+    results["synthetic_pct"] = (
+        round((total_synthetic / max(1, results["total_records"])) * 100.0, 1)
+        if results["total_records"] > 0
+        else 100.0
+    )
     results["completeness_pct"] = (
         100.0 if total_issues == 0
         else round(max(0.0, 100.0 - (total_issues / max(1, results["total_records"])) * 100), 2)
@@ -509,15 +568,19 @@ def run_comprehensive_validation(datasets: Dict[str, pd.DataFrame]) -> Dict[str,
 
 
 def get_data_quality_dataframe(report: Dict[str, Any]) -> pd.DataFrame:
-    """Format validation summary as a displayable DataFrame."""
+    """Format validation summary as a displayable DataFrame with synthetic provenance."""
     rows = []
     for table_name, summary in report.get("table_summaries", {}).items():
+        rec_cnt = max(1, summary["record_count"])
+        synth_cnt = summary.get("synthetic_records", summary["record_count"])
+        synth_pct = round((synth_cnt / rec_cnt) * 100.0, 1)
         rows.append({
             "Dataset Table": table_name.replace("_", " ").title(),
             "Total Records": f"{summary['record_count']:,}",
             "Attributes (Cols)": len(summary["columns"]),
             "Missing Values": summary["null_cells"],
             "Duplicate PKs": summary["duplicate_pks"],
+            "Synthetic Provenance": f"Synthetic ({synth_pct:.0f}%)",
             "Integrity Status": "PASS" if (summary["null_cells"] == 0 and summary["duplicate_pks"] == 0) else "FAIL"
         })
     return pd.DataFrame(rows)

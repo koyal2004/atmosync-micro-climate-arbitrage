@@ -21,6 +21,11 @@ from modules.analytics import (
     compute_shipment_performance_analytics,
     compute_period_comparison,
 )
+from modules.data_cleaning import (
+    get_data_quality_dataframe,
+    run_comprehensive_validation,
+    validate_cross_table_relationships,
+)
 from modules.alert_engine import (
     acknowledge_alert,
     enrich_alerts_with_context,
@@ -656,6 +661,39 @@ def render():
                             if st.button("Resolve Alert", key="exec_btn_res", width="stretch"):
                                 resolve_alert(sel_alt_id)
                                 st.rerun()
+    except Exception:
+        pass
+
+    # Dataset Quality & Synthetic Provenance Audit Strip
+    try:
+        audit_datasets = {
+            "commodities": commodities_df,
+            "markets": markets_df,
+            "market_prices": prices_df,
+            "shipments": shipments_df,
+            "sensor_readings": sensor_df,
+            "arbitrage_opportunities": arb_df,
+            "alerts": all_alerts_df if "all_alerts_df" in locals() else pd.DataFrame(),
+        }
+        val_audit = run_comprehensive_validation(audit_datasets)
+        rel_audit = validate_cross_table_relationships(audit_datasets)
+        with st.expander(
+            f"🛡️ Dataset Quality & Synthetic Provenance: "
+            f"{val_audit['completeness_pct']}% Completeness • "
+            f"{rel_audit['total_violations']} Orphan/FK Violations • "
+            f"{val_audit.get('synthetic_pct', 100.0)}% Synthetic",
+            expanded=False,
+        ):
+            dq1, dq2, dq3, dq4 = st.columns(4)
+            with dq1:
+                st.metric("Audited Records", f"{val_audit['total_records']:,}")
+            with dq2:
+                st.metric("Completeness", f"{val_audit['completeness_pct']}%")
+            with dq3:
+                st.metric("Orphan / FK Violations", f"{rel_audit['total_violations']:,}")
+            with dq4:
+                st.metric("Synthetic Provenance", f"{val_audit.get('synthetic_pct', 100.0)}%")
+            st.dataframe(get_data_quality_dataframe(val_audit), width="stretch", height=220)
     except Exception:
         pass
 

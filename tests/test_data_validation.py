@@ -8,7 +8,8 @@ import pandas as pd
 from database.database import load_table
 from modules.data_cleaning import (
     clean_dataset, clean_and_preprocess_all, validate_and_sanitize_dataframe,
-    validate_cross_table_relationships, run_comprehensive_validation
+    validate_cross_table_relationships, run_comprehensive_validation,
+    get_data_quality_dataframe, identify_orphan_records,
 )
 
 
@@ -133,3 +134,36 @@ def test_cross_table_relationships_on_database():
     val_report = run_comprehensive_validation(datasets)
     assert val_report["is_valid"] is True
     assert val_report["completeness_pct"] == 100.0
+    assert val_report["synthetic_pct"] == 100.0
+
+
+def test_orphan_record_detection_and_quality_dataframe():
+    """Verify orphan record identification and synthetic provenance in quality summary DataFrame."""
+    datasets = {
+        "commodities": pd.DataFrame([{"commodity_id": "C1", "sensitivity_level": "Low", "is_synthetic": 1}]),
+        "markets": pd.DataFrame([{"market_id": "M1", "is_synthetic": 1}]),
+        "shipments": pd.DataFrame([
+            {
+                "shipment_id": "SHP-1", "commodity_id": "C1",
+                "source_market_id": "M1", "destination_market_id": "M-MISSING",
+                "departure_date": "2026-11-20", "expected_arrival_date": "2026-11-22",
+                "shipment_status": "In Transit", "is_synthetic": 1,
+            },
+        ]),
+        "sensor_readings": pd.DataFrame([
+            {
+                "sensor_id": "SNS-ORPHAN", "shipment_id": "SHP-999",
+                "temperature": 12.0, "humidity": 85.0, "timestamp": "2026-11-20 10:00:00",
+                "is_synthetic": 1,
+            }
+        ]),
+    }
+    orphans = identify_orphan_records(datasets)
+    assert len(orphans) == 2
+    assert set(orphans["record_id"]) == {"SHP-1", "SNS-ORPHAN"}
+
+    report = run_comprehensive_validation(datasets)
+    assert report["synthetic_pct"] == 100.0
+    q_df = get_data_quality_dataframe(report)
+    assert "Synthetic Provenance" in q_df.columns
+    assert (q_df["Synthetic Provenance"] == "Synthetic (100%)").all()
