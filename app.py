@@ -33,9 +33,13 @@ import pandas as pd
 try:
     from config.settings import (
         APP_NAME, APP_SUBTITLE, TAGLINE, APP_VERSION,
-        PERSISTENT_DISCLAIMER, COLORS, ASSETS_DIR, LOG_LEVEL
+        PERSISTENT_DISCLAIMER, COLORS, ASSETS_DIR, LOG_LEVEL,
+        validate_runtime_config,
     )
     logging.getLogger().setLevel(getattr(logging, LOG_LEVEL, logging.INFO))
+    _cfg_check = validate_runtime_config()
+    for _cfg_warn in _cfg_check.get("warnings", []):
+        logger.warning(f"Configuration check warning: {_cfg_warn}")
 except ImportError as e:
     st.error("⚠️ Configuration module failed to load. Please verify repository setup.")
     st.stop()

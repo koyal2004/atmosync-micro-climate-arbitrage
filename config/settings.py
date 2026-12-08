@@ -5,6 +5,7 @@ Intelligent Climate Monitoring & Agricultural Market Arbitrage
 
 import os
 from pathlib import Path
+from typing import Any, Dict, List
 
 # Base Directory
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -65,11 +66,62 @@ _ALLOWED_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 _raw_level = os.environ.get("ATMOSYNC_LOG_LEVEL", "INFO").strip().upper()
 LOG_LEVEL = _raw_level if _raw_level in _ALLOWED_LOG_LEVELS else "INFO"
 
+def _ensure_dir(path: Path) -> bool:
+    """Create a directory safely without crashing import if permissions are restricted."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        return True
+    except OSError:
+        return False
+
+
 # Ensure directories exist
-GENERATED_DATA_DIR.mkdir(parents=True, exist_ok=True)
-EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+_ensure_dir(GENERATED_DATA_DIR)
+_ensure_dir(EXPORTS_DIR)
+_ensure_dir(DB_PATH.parent)
+_ensure_dir(ASSETS_DIR)
+
+
+def get_runtime_config_summary() -> Dict[str, Any]:
+    """Return a non-sensitive summary of active runtime configuration and paths."""
+    return {
+        "app_name": APP_NAME,
+        "app_version": APP_VERSION,
+        "app_env": APP_ENV,
+        "log_level": LOG_LEVEL,
+        "random_seed": DEFAULT_RANDOM_SEED,
+        "default_total_records": DEFAULT_TOTAL_RECORDS,
+        "db_filename": DB_PATH.name,
+        "data_dir_exists": DATA_DIR.exists(),
+        "exports_dir_exists": EXPORTS_DIR.exists(),
+        "assets_dir_exists": ASSETS_DIR.exists(),
+    }
+
+
+def validate_runtime_config() -> Dict[str, Any]:
+    """Validate required runtime directories and numeric configuration bounds."""
+    warnings: List[str] = []
+    required_dirs = {
+        "data_dir": DATA_DIR,
+        "generated_data_dir": GENERATED_DATA_DIR,
+        "exports_dir": EXPORTS_DIR,
+        "database_dir": DB_PATH.parent,
+        "assets_dir": ASSETS_DIR,
+    }
+    for label, path in required_dirs.items():
+        if not _ensure_dir(path):
+            warnings.append(f"Directory '{label}' is not writable or could not be created.")
+
+    if not (MIN_TOTAL_RECORDS <= DEFAULT_TOTAL_RECORDS <= MAX_TOTAL_RECORDS):
+        warnings.append(
+            f"DEFAULT_TOTAL_RECORDS ({DEFAULT_TOTAL_RECORDS}) outside [{MIN_TOTAL_RECORDS}, {MAX_TOTAL_RECORDS}]."
+        )
+
+    return {
+        "is_valid": len(warnings) == 0,
+        "warnings": warnings,
+        "summary": get_runtime_config_summary(),
+    }
 
 # Application Branding
 APP_NAME = "AtmoSync"

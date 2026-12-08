@@ -162,10 +162,10 @@ atmosync/
 │   ├── test_database.py                # SQLite connectivity, schema, and CRUD tests (15 tests)
 │   ├── test_backend_reliability.py     # Caching, duplicate-safe import & CSV upload validation (6 tests)
 │   ├── test_data_generator.py          # Synthetic dataset volume, linkage, and range tests (13 tests)
-│   ├── test_data_validation.py         # Data quality, temporal ordering, and cross-table tests (5 tests)
+│   ├── test_data_validation.py         # Data quality, temporal ordering, orphan & provenance tests (6 tests)
 │   ├── test_advanced_analytics.py      # Performance metrics, spoilage breakdown, sensor & arbitrage tests (9 tests)
 │   ├── test_exports.py                 # Filtered reports, CSV, PDF, Excel, and ZIP export tests (13 tests)
-│   ├── test_engines_and_config.py      # Controlled risk/arbitrage math & config security tests (7 tests)
+│   ├── test_engines_and_config.py      # Controlled risk/arbitrage math & config security tests (9 tests)
 │   ├── test_forecasting_and_alerts.py  # Price forecasting edge cases & alert lifecycle tests (4 tests)
 │   ├── test_charts.py                  # Plotly/PyDeck chart & empty-state resilience tests (2 tests)
 │   ├── test_shipment_tracking.py       # Shipment enrichment, corridor filtering & tracking tests (3 tests)
@@ -228,6 +228,10 @@ No manual SQL setup is required. On first launch, `app.py` automatically initial
 ```powershell
 streamlit run app.py
 ```
+For headless or deployment verification on a custom port:
+```powershell
+streamlit run app.py --server.headless true --server.port 8501
+```
 Open your browser and navigate to:
 ```
 http://localhost:8501
@@ -259,12 +263,12 @@ pytest tests/test_exports.py
 pytest tests/test_app_integration.py
 ```
 
-**Verification Results (100 Passing Automated Tests):**
+**Verification Results (103 Passing Automated Tests):**
 - **Database Architecture Tests (`tests/test_database.py`):** 15 tests verifying schema creation, foreign key constraints, chunked upserts, batch loading, SQL-level referential integrity checks, table queries, and transaction rollbacks.
 - **Backend Reliability & CSV Import Tests (`tests/test_backend_reliability.py`):** 6 tests verifying table caching/invalidation, schema-preserving replace, duplicate-safe upserts, extension checks, header normalization, and CSV template generation.
 - **Data Generator Tests (`tests/test_data_generator.py`):** 13 tests validating deterministic generation, non-null primary keys, commodity price constraints ($P_{\min} \le P_{\text{modal}} \le P_{\max}$), and container-telemetry links.
-- **Data Validation Tests (`tests/test_data_validation.py`):** 5 tests verifying null imputation, duplicate key removal, temporal date consistency (`departure <= arrival`), numeric bounds, and cross-table relationships.
-- **Controlled Risk, Arbitrage & Config Tests (`tests/test_engines_and_config.py`):** 7 tests verifying deterministic spoilage risk tiers, missing-sensor/duration resilience, boundary explanations, empty dataset handling, non-overlapping arbitrage math, `.env` loading, and error sanitization.
+- **Data Validation Tests (`tests/test_data_validation.py`):** 6 tests verifying null imputation, duplicate key removal, temporal date consistency (`departure <= arrival`), numeric bounds, orphan record detection, and synthetic provenance tracking.
+- **Controlled Risk, Arbitrage & Config Tests (`tests/test_engines_and_config.py`):** 9 tests verifying deterministic spoilage risk tiers, missing-sensor/duration resilience, deterministic arbitrage & decision explanations, `.env` loading, runtime config validation, and error sanitization.
 - **Advanced Analytics Tests (`tests/test_advanced_analytics.py`):** 9 tests verifying logistics performance rates, shipment delay/sensor enrichment, commodity price variation & % change, sensor Min/Avg/Max & threshold excursions, spoilage stress factor breakdowns, weather-shipment correlation, and arbitrage math integrity.
 - **Forecasting & Alert Engine Tests (`tests/test_forecasting_and_alerts.py`):** 4 tests verifying Holt's trend determinism, sparse/malformed input fallbacks, alert sanitization/filtering/enrichment, and duplicate-safe lifecycle transitions.
 - **Visualization & Chart Tests (`tests/test_charts.py`):** 2 tests verifying Plotly and PyDeck chart generation and empty-DataFrame annotation fallbacks.

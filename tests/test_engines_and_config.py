@@ -18,7 +18,12 @@ from modules.arbitrage_engine import (
     filter_arbitrage_opportunities,
     generate_recommendation_matrix,
 )
-from config.settings import _load_env_file, _get_int_env
+from config.settings import (
+    _load_env_file,
+    _get_int_env,
+    get_runtime_config_summary,
+    validate_runtime_config,
+)
 from utils.helpers import sanitize_error_message
 
 
@@ -374,3 +379,18 @@ def test_arbitrage_determinism_invalid_prices_explanations_and_filtering(control
     assert only_prof["alternative_market_id"].tolist() == ["M3"]
     only_unprof = filter_arbitrage_opportunities(a1, destination_market="Low Price Mandi", profitability="Unprofitable Only (Net Benefit ≤ 0)")
     assert only_unprof["alternative_market_id"].tolist() == ["M4"]
+
+
+def test_runtime_config_summary_and_validation(tmp_path):
+    """Verify runtime configuration summary and directory validation helpers."""
+    # Missing .env file should be handled silently without error
+    _load_env_file(tmp_path / "nonexistent.env")
+
+    summary = get_runtime_config_summary()
+    assert summary["app_name"] == "AtmoSync"
+    assert summary["data_dir_exists"] is True
+    assert summary["assets_dir_exists"] is True
+
+    validation = validate_runtime_config()
+    assert validation["is_valid"] is True
+    assert validation["warnings"] == []
