@@ -12,11 +12,12 @@ from datetime import datetime
 from database.database import load_tables_batch
 from utils.helpers import render_kpi_card, format_currency, format_quantity, get_status_badge, sanitize_error_message
 from utils.charts import (
-    create_line_chart, create_pydeck_route_map, create_donut_chart,
-    create_scatter_plot, THEME_LAYOUT
+    create_bar_chart, create_line_chart, create_pydeck_route_map,
+    create_donut_chart, create_scatter_plot, THEME_LAYOUT
 )
 from modules.risk_engine import calculate_shipment_risk
 from modules.analytics import (
+    compute_shipment_cost_and_duration_breakdown,
     compute_shipment_performance_analytics,
     enrich_shipments_operational_view,
     filter_shipments,
@@ -132,32 +133,6 @@ def render():
             )
 
     # ------------------------------------------------------------------
-    # Fleet Shipment Performance Analytics
-    # ------------------------------------------------------------------
-    perf_metrics = compute_shipment_performance_analytics(display_df)
-    with st.expander("📊 Fleet Logistics Performance Analytics (On-Time Rates & Unit Costs)", expanded=False):
-        st.markdown("Detailed breakdown of fleet logistics health, delivery efficiency, and transit cost-per-ton-km.")
-        pm1, pm2, pm3, pm4 = st.columns(4)
-        with pm1:
-            st.metric("Delivered Completion Rate", f"{perf_metrics['on_time_rate_pct']}%", delta="Historical completed")
-        with pm2:
-            st.metric("Corridor Delay Ratio", f"{perf_metrics['delay_rate_pct']}%", delta="Delayed runs", delta_color="inverse")
-        with pm3:
-            st.metric("Thermal Risk Incidence", f"{perf_metrics['at_risk_rate_pct']}%", delta="Cold-chain breach", delta_color="inverse")
-        with pm4:
-            st.metric("Avg Logistics Cost", f"₹{perf_metrics['avg_cost_per_ton_km']}/ton-km", delta="Freight unit cost")
-
-        p_r1, p_r2 = st.columns(2)
-        with p_r1:
-            stat_colors = {"In Transit": COLORS["info"], "Delivered": COLORS["success"], "At Risk": COLORS["critical"], "Delayed": COLORS["warning"], "Completed": COLORS["primary"]}
-            fig_perf_status = create_donut_chart(display_df, "shipment_status", title="Fleet Operational Status Distribution", color_map=stat_colors)
-            st.plotly_chart(fig_perf_status, width="stretch")
-        with p_r2:
-            sample_sub = display_df.sample(n=min(300, len(display_df)), random_state=42) if len(display_df) > 0 else display_df
-            fig_perf_scatter = create_scatter_plot(sample_sub, "distance_km", "transport_cost", color_col="shipment_status", title="Corridor Distance (km) vs. Transport Cost (₹)")
-            st.plotly_chart(fig_perf_scatter, width="stretch")
-
-    # ------------------------------------------------------------------
     # Search & Multi-Factor Filters
     # ------------------------------------------------------------------
     st.markdown("### 🔍 Search & Filter Shipments")
@@ -258,6 +233,61 @@ def render():
     if filtered_table.empty:
         st.warning("⚠️ No shipments match your search and filter criteria. Please broaden your selection.")
         return
+
+    # ------------------------------------------------------------------
+    # Filtered Fleet Shipment Performance & Cost Analytics
+    # ------------------------------------------------------------------
+    perf_metrics = compute_shipment_performance_analytics(filtered_table)
+    with st.expander(
+        f"📊 Shipment Performance Analytics ({perf_metrics['total_shipments']:,} filtered consignments)",
+        expanded=False,
+    ):
+        st.markdown("Dynamic breakdown of completion rates, planned transit duration, and freight cost-per-ton-km for the active filter scope.")
+        pm1, pm2, pm3, pm4, pm5 = st.columns(5)
+        with pm1:
+            st.metric("Completion Rate", f"{perf_metrics['on_time_rate_pct']}%", "Delivered / Completed")
+        with pm2:
+            st.metric("Delay Ratio", f"{perf_metrics['delay_rate_pct']}%", "Delayed runs", delta_color="inverse")
+        with pm3:
+            st.metric("At-Risk Incidence", f"{perf_metrics['at_risk_rate_pct']}%", "Thermal stress", delta_color="inverse")
+        with pm4:
+            st.metric("Avg Planned Duration", f"{perf_metrics['avg_planned_duration_days']:.1f} days", f"Invalid dates: {perf_metrics['invalid_date_count']}")
+        with pm5:
+            st.metric("Avg Logistics Cost", f"₹{perf_metrics['avg_cost_per_ton_km']}/ton-km", f"{perf_metrics['total_tonnage_mt']:,.1f} MT")
+
+        p_r1, p_r2 = st.columns(2)
+        with p_r1:
+            stat_colors = {"In Transit": COLORS["info"], "Delivered": COLORS["success"], "At Risk": COLORS["critical"], "Delayed": COLORS["warning"], "Completed": COLORS["primary"]}
+            fig_perf_status = create_donut_chart(filtered_table, "shipment_status", title="Operational Status Distribution", color_map=stat_colors)
+            st.plotly_chart(fig_perf_status, width="stretch")
+        with p_r2:
+            sample_sub = filtered_table.sample(n=min(300, len(filtered_table)), random_state=42) if len(filtered_table) > 0 else filtered_table
+            fig_perf_scatter = create_scatter_plot(sample_sub, "distance_km", "transport_cost", color_col="shipment_status", title="Corridor Distance (km) vs. Transport Cost (₹)")
+            st.plotly_chart(fig_perf_scatter, width="stretch")
+
+        comm_cost_df = compute_shipment_cost_and_duration_breakdown(filtered_table, group_by="commodity")
+        if not comm_cost_df.empty:
+            fig_comm_cost = create_bar_chart(
+                comm_cost_df.head(10),
+                "commodity",
+                "avg_transport_cost",
+                title="Average Transportation Cost by Commodity (₹)",
+            )
+            st.plotly_chart(fig_comm_cost, width="stretch")
+            st.dataframe(
+                comm_cost_df.rename(columns={
+                    "commodity": "Commodity",
+                    "shipments": "Shipments",
+                    "completion_rate_pct": "Completion (%)",
+                    "avg_duration_days": "Avg Duration (d)",
+                    "avg_distance_km": "Avg Distance (km)",
+                    "avg_transport_cost": "Avg Cost (₹)",
+                    "total_transport_cost": "Total Cost (₹)",
+                    "total_tonnage_mt": "Tonnage (MT)",
+                }),
+                width="stretch",
+                height=210,
+            )
 
     sort_col_map = {
         "Risk Score": "risk_score",

@@ -91,9 +91,10 @@ def generate_automated_insights(
 def compute_shipment_performance_analytics(shipments_df: pd.DataFrame) -> Dict[str, Any]:
     """
     Computes fleet-wide shipment performance metrics:
-    on-time delivery rate, delay rate, average cost per ton-km, and corridor volume.
+    delivery/completion rate, delay rate, average planned duration,
+    average cost per ton-km, and missing/inconsistent date count.
     """
-    if shipments_df.empty:
+    if shipments_df is None or shipments_df.empty:
         return {
             "total_shipments": 0,
             "on_time_rate_pct": 0.0,
@@ -102,18 +103,32 @@ def compute_shipment_performance_analytics(shipments_df: pd.DataFrame) -> Dict[s
             "avg_cost_per_ton_km": 0.0,
             "avg_transit_distance_km": 0.0,
             "total_tonnage_mt": 0.0,
+            "avg_planned_duration_days": 0.0,
+            "invalid_date_count": 0,
         }
 
-    total = len(shipments_df)
-    delivered = int((shipments_df["shipment_status"] == "Delivered").sum())
-    delayed = int((shipments_df["shipment_status"] == "Delayed").sum())
-    at_risk = int((shipments_df["shipment_status"] == "At Risk").sum())
+    df = shipments_df.copy()
+    status_s = df["shipment_status"].fillna("Unknown").astype(str) if "shipment_status" in df.columns else pd.Series("Unknown", index=df.index)
+    qty_s = pd.to_numeric(df.get("quantity_kg", 0.0), errors="coerce").fillna(0.0).clip(lower=0.0)
+    dist_s = pd.to_numeric(df.get("distance_km", 0.0), errors="coerce").fillna(0.0).clip(lower=0.0)
+    cost_s = pd.to_numeric(df.get("transport_cost", 0.0), errors="coerce").fillna(0.0).clip(lower=0.0)
 
-    total_ton_km = (
-        (shipments_df["quantity_kg"] / 1000.0) * shipments_df["distance_km"]
-    ).sum()
-    total_cost = shipments_df["transport_cost"].sum()
-    avg_cost_per_ton_km = round(total_cost / max(1.0, total_ton_km), 2)
+    total = len(df)
+    delivered = int(status_s.isin(["Delivered", "Completed"]).sum())
+    delayed = int((status_s == "Delayed").sum())
+    at_risk = int((status_s == "At Risk").sum())
+
+    # Safe duration calculation from departure_date -> expected_arrival_date
+    dep_dt = pd.to_datetime(df.get("departure_date"), errors="coerce")
+    arr_dt = pd.to_datetime(df.get("expected_arrival_date"), errors="coerce")
+    valid_pair = dep_dt.notna() & arr_dt.notna() & (arr_dt >= dep_dt)
+    invalid_date_count = int((~valid_pair).sum())
+    durations = (arr_dt[valid_pair] - dep_dt[valid_pair]).dt.days.astype(float)
+    avg_duration = round(float(durations.mean()), 1) if not durations.empty else 0.0
+
+    total_ton_km = ((qty_s / 1000.0) * dist_s).sum()
+    total_cost = float(cost_s.sum())
+    avg_cost_per_ton_km = round(total_cost / max(1.0, float(total_ton_km)), 2)
 
     return {
         "total_shipments": total,
@@ -121,9 +136,58 @@ def compute_shipment_performance_analytics(shipments_df: pd.DataFrame) -> Dict[s
         "delay_rate_pct": round((delayed / max(1, total)) * 100.0, 1),
         "at_risk_rate_pct": round((at_risk / max(1, total)) * 100.0, 1),
         "avg_cost_per_ton_km": avg_cost_per_ton_km,
-        "avg_transit_distance_km": round(float(shipments_df["distance_km"].mean()), 1),
-        "total_tonnage_mt": round(float(shipments_df["quantity_kg"].sum()) / 1000.0, 1),
+        "avg_transit_distance_km": round(float(dist_s.mean()), 1),
+        "total_tonnage_mt": round(float(qty_s.sum()) / 1000.0, 1),
+        "avg_planned_duration_days": avg_duration,
+        "invalid_date_count": invalid_date_count,
     }
+
+
+def compute_shipment_cost_and_duration_breakdown(
+    shipments_df: pd.DataFrame,
+    group_by: str = "commodity",
+) -> pd.DataFrame:
+    """
+    Aggregate shipment counts, completion rates, average planned duration (days),
+    and transportation cost comparisons by commodity or corridor.
+    """
+    if shipments_df is None or shipments_df.empty or group_by not in shipments_df.columns:
+        return pd.DataFrame()
+
+    df = shipments_df.copy()
+    df["_qty_kg"] = pd.to_numeric(df.get("quantity_kg", 0.0), errors="coerce").fillna(0.0).clip(lower=0.0)
+    df["_dist_km"] = pd.to_numeric(df.get("distance_km", 0.0), errors="coerce").fillna(0.0).clip(lower=0.0)
+    df["_cost"] = pd.to_numeric(df.get("transport_cost", 0.0), errors="coerce").fillna(0.0).clip(lower=0.0)
+    df["_is_delivered"] = (
+        df["shipment_status"].isin(["Delivered", "Completed"]).astype(int)
+        if "shipment_status" in df.columns
+        else 0
+    )
+
+    dep_dt = pd.to_datetime(df.get("departure_date"), errors="coerce")
+    arr_dt = pd.to_datetime(df.get("expected_arrival_date"), errors="coerce")
+    valid_dur = dep_dt.notna() & arr_dt.notna() & (arr_dt >= dep_dt)
+    df["_duration_days"] = np.where(valid_dur, (arr_dt - dep_dt).dt.days.astype(float), np.nan)
+
+    grouped = df.groupby(group_by, as_index=False).agg(
+        shipments=("shipment_id", "count") if "shipment_id" in df.columns else ("_cost", "count"),
+        delivered_count=("_is_delivered", "sum"),
+        avg_duration_days=("_duration_days", "mean"),
+        avg_distance_km=("_dist_km", "mean"),
+        avg_transport_cost=("_cost", "mean"),
+        total_transport_cost=("_cost", "sum"),
+        total_tonnage_mt=("_qty_kg", lambda s: s.sum() / 1000.0),
+    )
+    grouped["completion_rate_pct"] = (
+        (grouped["delivered_count"] / grouped["shipments"].clip(lower=1)) * 100.0
+    ).round(1)
+    grouped["avg_duration_days"] = grouped["avg_duration_days"].fillna(0.0).round(1)
+    grouped["avg_distance_km"] = grouped["avg_distance_km"].round(1)
+    grouped["avg_transport_cost"] = grouped["avg_transport_cost"].round(2)
+    grouped["total_transport_cost"] = grouped["total_transport_cost"].round(2)
+    grouped["total_tonnage_mt"] = grouped["total_tonnage_mt"].round(1)
+
+    return grouped.sort_values("total_transport_cost", ascending=False).reset_index(drop=True)
 
 
 def compute_spoilage_factor_breakdown(risk_df: pd.DataFrame) -> Dict[str, Any]:

@@ -7,7 +7,12 @@ from pathlib import Path
 import pandas as pd
 from streamlit.testing.v1 import AppTest
 
-from modules.analytics import enrich_shipments_operational_view, filter_shipments
+from modules.analytics import (
+    compute_shipment_cost_and_duration_breakdown,
+    compute_shipment_performance_analytics,
+    enrich_shipments_operational_view,
+    filter_shipments,
+)
 
 
 def _sample_tables():
@@ -152,3 +157,44 @@ def test_shipment_monitoring_page_renders():
     at.run()
     assert not at.exception
     assert len(at.title) >= 1
+
+
+def test_shipment_performance_analytics_and_breakdown():
+    empty_perf = compute_shipment_performance_analytics(pd.DataFrame())
+    assert empty_perf["total_shipments"] == 0
+    assert empty_perf["avg_planned_duration_days"] == 0.0
+
+    df = pd.DataFrame([
+        {
+            "shipment_id": "S1", "commodity": "Tomato", "shipment_status": "Delivered",
+            "departure_date": "2026-11-01", "expected_arrival_date": "2026-11-04",  # 3d
+            "quantity_kg": 2000.0, "distance_km": 300.0, "transport_cost": 6000.0,
+        },
+        {
+            "shipment_id": "S2", "commodity": "Tomato", "shipment_status": "Completed",
+            "departure_date": "2026-11-05", "expected_arrival_date": "2026-11-06",  # 1d
+            "quantity_kg": 1000.0, "distance_km": 200.0, "transport_cost": 2000.0,
+        },
+        {
+            "shipment_id": "S3", "commodity": "Banana", "shipment_status": "Delayed",
+            "departure_date": "2026-11-10", "expected_arrival_date": "2026-11-08",  # inverted date
+            "quantity_kg": "bad", "distance_km": 100.0, "transport_cost": 1500.0,
+        },
+    ])
+
+    perf = compute_shipment_performance_analytics(df)
+    assert perf["total_shipments"] == 3
+    assert perf["on_time_rate_pct"] == 66.7
+    assert perf["delay_rate_pct"] == 33.3
+    assert perf["avg_planned_duration_days"] == 2.0
+    assert perf["invalid_date_count"] == 1
+    assert perf["total_tonnage_mt"] == 3.0
+
+    breakdown = compute_shipment_cost_and_duration_breakdown(df, group_by="commodity")
+    assert len(breakdown) == 2
+    tomato = breakdown[breakdown["commodity"] == "Tomato"].iloc[0]
+    assert tomato["shipments"] == 2
+    assert tomato["completion_rate_pct"] == 100.0
+    assert tomato["avg_duration_days"] == 2.0
+    assert tomato["avg_transport_cost"] == 4000.0
+    assert compute_shipment_cost_and_duration_breakdown(pd.DataFrame()).empty
