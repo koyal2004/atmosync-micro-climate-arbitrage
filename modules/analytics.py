@@ -1023,6 +1023,156 @@ def compute_sensor_spoilage_linkage(
     return merged.sort_values("risk_score", ascending=False).reset_index(drop=True), summary
 
 
+def evaluate_commodity_storage_conditions(
+    sensor_df: pd.DataFrame,
+    shipments_df: pd.DataFrame,
+    commodities_df: pd.DataFrame,
+    risk_df: Optional[pd.DataFrame] = None,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Compare container sensor readings against commodity-specific optimal/safe
+    temperature and humidity limits, identify deviations, and link with spoilage risk.
+    Returns (commodity_summary_df, excursion_alerts_df).
+    """
+    if (
+        sensor_df is None or sensor_df.empty
+        or shipments_df is None or shipments_df.empty
+        or commodities_df is None or commodities_df.empty
+    ):
+        return pd.DataFrame(), pd.DataFrame()
+
+    base_sensor_cols = [
+        c for c in ("sensor_id", "shipment_id", "container_id", "timestamp", "temperature", "humidity", "vibration")
+        if c in sensor_df.columns
+    ]
+    if "shipment_id" not in base_sensor_cols:
+        return pd.DataFrame(), pd.DataFrame()
+    s_df = sensor_df[base_sensor_cols].copy()
+    s_df["temperature"] = pd.to_numeric(s_df.get("temperature"), errors="coerce")
+    s_df["humidity"] = pd.to_numeric(s_df.get("humidity"), errors="coerce")
+    s_df["vibration"] = pd.to_numeric(s_df.get("vibration"), errors="coerce")
+
+    valid_mask = (
+        s_df["temperature"].notna()
+        & s_df["humidity"].notna()
+        & (s_df["temperature"] >= -30.0) & (s_df["temperature"] <= 70.0)
+        & (s_df["humidity"] >= 0.0) & (s_df["humidity"] <= 100.0)
+    )
+    s_df["_is_valid"] = valid_mask
+
+    if "commodity_id" not in s_df.columns:
+        ship_comm = shipments_df[["shipment_id", "commodity_id"]].drop_duplicates(subset=["shipment_id"])
+        merged = s_df.merge(ship_comm, on="shipment_id", how="inner")
+    else:
+        merged = s_df.copy()
+
+    comm_cols = [
+        c for c in (
+            "commodity_id", "commodity_name", "sensitivity_level",
+            "optimal_temperature", "minimum_temperature", "maximum_temperature",
+            "optimal_humidity", "maximum_humidity",
+        )
+        if c in commodities_df.columns
+    ]
+    merged = merged.merge(
+        commodities_df[comm_cols].drop_duplicates(subset=["commodity_id"]),
+        on="commodity_id",
+        how="inner",
+    )
+    if merged.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    for col, fallback in (
+        ("minimum_temperature", 5.0),
+        ("maximum_temperature", 15.0),
+        ("optimal_temperature", 10.0),
+        ("optimal_humidity", 85.0),
+        ("maximum_humidity", 95.0),
+    ):
+        merged[col] = pd.to_numeric(merged.get(col), errors="coerce").fillna(fallback)
+
+    merged["minimum_temperature"] = np.minimum(merged["minimum_temperature"], merged["maximum_temperature"])
+    merged["_temp_breach"] = merged["_is_valid"] & (
+        (merged["temperature"] > merged["maximum_temperature"])
+        | (merged["temperature"] < merged["minimum_temperature"])
+    )
+    merged["_hum_breach"] = merged["_is_valid"] & (merged["humidity"] > merged["maximum_humidity"])
+    merged["_any_breach"] = merged["_temp_breach"] | merged["_hum_breach"]
+
+    # Risk score linkage per commodity
+    risk_by_comm: Dict[str, float] = {}
+    if risk_df is not None and not risk_df.empty and "commodity_name" in risk_df.columns and "risk_score" in risk_df.columns:
+        risk_by_comm = risk_df.groupby("commodity_name")["risk_score"].mean().round(1).to_dict()
+
+    summary_rows = []
+    for comm_name, grp in merged.groupby("commodity_name"):
+        valid_grp = grp[grp["_is_valid"]]
+        total_cnt = int(len(grp))
+        valid_cnt = int(len(valid_grp))
+        invalid_cnt = total_cnt - valid_cnt
+        t_breaches = int(valid_grp["_temp_breach"].sum()) if valid_cnt > 0 else 0
+        h_breaches = int(valid_grp["_hum_breach"].sum()) if valid_cnt > 0 else 0
+        any_breaches = int(valid_grp["_any_breach"].sum()) if valid_cnt > 0 else 0
+        compliance_pct = round(((valid_cnt - any_breaches) / max(1, valid_cnt)) * 100.0, 1) if valid_cnt > 0 else 0.0
+
+        min_t = float(grp["minimum_temperature"].iloc[0])
+        max_t = float(grp["maximum_temperature"].iloc[0])
+        max_h = float(grp["maximum_humidity"].iloc[0])
+        sens = str(grp["sensitivity_level"].iloc[0]) if "sensitivity_level" in grp.columns else "Moderate"
+
+        summary_rows.append({
+            "commodity_name": comm_name,
+            "sensitivity_level": sens,
+            "safe_temp_range": f"{min_t:.0f}–{max_t:.0f}°C",
+            "max_humidity_limit": round(max_h, 0),
+            "readings_count": valid_cnt,
+            "invalid_readings": invalid_cnt,
+            "avg_temp": round(float(valid_grp["temperature"].mean()), 1) if valid_cnt > 0 else 0.0,
+            "avg_humidity": round(float(valid_grp["humidity"].mean()), 1) if valid_cnt > 0 else 0.0,
+            "temp_breach_count": t_breaches,
+            "hum_breach_count": h_breaches,
+            "compliance_rate_pct": compliance_pct,
+            "avg_risk_score": float(risk_by_comm.get(comm_name, 0.0)),
+        })
+
+    summary_df = pd.DataFrame(summary_rows).sort_values("compliance_rate_pct", ascending=True).reset_index(drop=True)
+
+    breaches_df = merged[merged["_any_breach"]].copy()
+    if breaches_df.empty:
+        alerts_df = pd.DataFrame(columns=[
+            "sensor_id", "shipment_id", "commodity_name", "timestamp",
+            "temperature", "safe_temp_range", "humidity", "max_humidity_limit", "breach_reason",
+        ])
+    else:
+        def _reason(r) -> str:
+            parts = []
+            if r["_temp_breach"]:
+                parts.append(f"Temp {r['temperature']:.1f}°C outside {r['minimum_temperature']:.0f}–{r['maximum_temperature']:.0f}°C")
+            if r["_hum_breach"]:
+                parts.append(f"RH {r['humidity']:.1f}% > {r['maximum_humidity']:.0f}%")
+            return "; ".join(parts)
+
+        breaches_df["safe_temp_range"] = (
+            breaches_df["minimum_temperature"].round(0).astype(int).astype(str)
+            + "–"
+            + breaches_df["maximum_temperature"].round(0).astype(int).astype(str)
+            + "°C"
+        )
+        breaches_df["max_humidity_limit"] = breaches_df["maximum_humidity"].round(0)
+        breaches_df["breach_reason"] = breaches_df.apply(_reason, axis=1)
+        keep_cols = [
+            c for c in (
+                "sensor_id", "shipment_id", "commodity_name", "timestamp",
+                "temperature", "safe_temp_range", "humidity", "max_humidity_limit", "breach_reason",
+            )
+            if c in breaches_df.columns
+        ]
+        alerts_df = breaches_df[keep_cols].reset_index(drop=True)
+
+    return summary_df, alerts_df
+
+
+
 
 
 

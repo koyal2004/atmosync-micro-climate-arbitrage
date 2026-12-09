@@ -11,6 +11,7 @@ from modules.analytics import (
     compute_sensor_statistical_summary,
     compute_sensor_spoilage_linkage,
     detect_project_threshold_excursions,
+    evaluate_commodity_storage_conditions,
 )
 from modules.anomaly_detection import run_sensor_anomaly_detection
 
@@ -136,3 +137,54 @@ def test_iot_analytics_page_renders():
     at.run()
     assert not at.exception
     assert len(at.title) >= 1
+
+
+def test_commodity_storage_condition_intelligence():
+    commodities = pd.DataFrame([
+        {
+            "commodity_id": "C1", "commodity_name": "Tomato", "sensitivity_level": "Critical",
+            "optimal_temperature": 10.0, "minimum_temperature": 8.0, "maximum_temperature": 13.0,
+            "optimal_humidity": 88.0, "maximum_humidity": 92.0,
+        },
+        {
+            "commodity_id": "C2", "commodity_name": "Onion", "sensitivity_level": "Low",
+            "optimal_temperature": 15.0, "minimum_temperature": 10.0, "maximum_temperature": 20.0,
+            "optimal_humidity": 70.0, "maximum_humidity": 75.0,
+        },
+    ])
+    shipments = pd.DataFrame([
+        {"shipment_id": "SHP-1", "commodity_id": "C1"},
+        {"shipment_id": "SHP-2", "commodity_id": "C2"},
+    ])
+    sensors = pd.DataFrame([
+        {"sensor_id": "S1", "shipment_id": "SHP-1", "timestamp": "2026-11-20 10:00", "temperature": 16.5, "humidity": 94.0, "vibration": 0.4},
+        {"sensor_id": "S2", "shipment_id": "SHP-1", "timestamp": "2026-11-20 11:00", "temperature": 10.5, "humidity": 88.0, "vibration": 0.2},
+        {"sensor_id": "S3", "shipment_id": "SHP-1", "timestamp": "2026-11-20 12:00", "temperature": 150.0, "humidity": "bad", "vibration": 0.2},  # invalid
+        {"sensor_id": "S4", "shipment_id": "SHP-2", "timestamp": "2026-11-20 10:00", "temperature": 16.5, "humidity": 72.0, "vibration": 0.3},  # valid for Onion!
+    ])
+    risk_df = pd.DataFrame([
+        {"shipment_id": "SHP-1", "commodity_name": "Tomato", "risk_score": 78.0},
+        {"shipment_id": "SHP-2", "commodity_name": "Onion", "risk_score": 12.0},
+    ])
+
+    summary_df, alerts_df = evaluate_commodity_storage_conditions(sensors, shipments, commodities, risk_df=risk_df)
+    assert len(summary_df) == 2
+
+    tomato = summary_df[summary_df["commodity_name"] == "Tomato"].iloc[0]
+    assert tomato["readings_count"] == 2
+    assert tomato["invalid_readings"] == 1
+    assert tomato["temp_breach_count"] == 1
+    assert tomato["hum_breach_count"] == 1
+    assert tomato["compliance_rate_pct"] == 50.0
+    assert tomato["avg_risk_score"] == 78.0
+
+    onion = summary_df[summary_df["commodity_name"] == "Onion"].iloc[0]
+    assert onion["compliance_rate_pct"] == 100.0
+    assert onion["temp_breach_count"] == 0
+
+    assert alerts_df["sensor_id"].tolist() == ["S1"]
+    assert "Temp 16.5°C outside 8–13°C" in alerts_df["breach_reason"].iloc[0]
+    assert "RH 94.0% > 92%" in alerts_df["breach_reason"].iloc[0]
+
+    empty_s, empty_a = evaluate_commodity_storage_conditions(pd.DataFrame(), shipments, commodities)
+    assert empty_s.empty and empty_a.empty

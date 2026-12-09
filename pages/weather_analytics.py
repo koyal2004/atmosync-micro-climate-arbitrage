@@ -16,10 +16,12 @@ from utils.charts import (
     create_donut_chart, THEME_LAYOUT
 )
 from modules.anomaly_detection import run_sensor_anomaly_detection
+from modules.risk_engine import calculate_shipment_risk
 from modules.analytics import (
     compute_weather_shipment_relationship,
     compute_sensor_statistical_summary,
     detect_project_threshold_excursions,
+    evaluate_commodity_storage_conditions,
 )
 from config.settings import PERSISTENT_DISCLAIMER, COLORS, DATASET_LABEL
 
@@ -304,6 +306,92 @@ def render():
                 **THEME_LAYOUT
             )
             st.plotly_chart(fig_rel_vibe, width="stretch")
+
+    # ------------------------------------------------------------------
+    # 11. Commodity-Specific Storage Condition Intelligence & Alerts
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("🌾 Commodity-Specific Storage Condition Intelligence")
+    st.caption(
+        "Compares container temperature & humidity telemetry against each commodity's configured "
+        "storage envelope and connects breaches with spoilage risk scores."
+    )
+
+    risk_df = calculate_shipment_risk(shipments_df, commodities_df, filtered_sensor)
+    cond_summary_df, cond_alerts_df = evaluate_commodity_storage_conditions(
+        filtered_sensor, shipments_df, commodities_df, risk_df=risk_df
+    )
+
+    if not cond_summary_df.empty:
+        total_valid_readings = int(cond_summary_df["readings_count"].sum())
+        total_breaches = int(len(cond_alerts_df))
+        overall_comp = round(((total_valid_readings - total_breaches) / max(1, total_valid_readings)) * 100.0, 1)
+        invalid_cnt = int(cond_summary_df["invalid_readings"].sum())
+
+        cs1, cs2, cs3, cs4 = st.columns(4)
+        with cs1:
+            st.metric("Commodities Audited", f"{len(cond_summary_df):,}")
+        with cs2:
+            st.metric("Storage Envelope Compliance", f"{overall_comp}%")
+        with cs3:
+            st.metric("Commodity Limit Breaches", f"{total_breaches:,}")
+        with cs4:
+            st.metric("Invalid Readings Excluded", f"{invalid_cnt:,}")
+
+        if total_breaches > 0:
+            st.warning(
+                f"⚠️ **{total_breaches:,} sensor reading(s)** exceeded commodity-specific storage limits "
+                f"across **{cond_alerts_df['commodity_name'].nunique()} commodity type(s)**."
+            )
+        else:
+            st.success("🟢 All valid sensor readings are within their commodity-specific storage envelopes.")
+
+        fig_comp = create_bar_chart(
+            cond_summary_df.head(12),
+            "commodity_name",
+            "compliance_rate_pct",
+            title="11. Storage Envelope Compliance Rate (%) by Commodity",
+        )
+        st.plotly_chart(fig_comp, width="stretch")
+
+        st.dataframe(
+            cond_summary_df.rename(columns={
+                "commodity_name": "Commodity",
+                "sensitivity_level": "Sensitivity",
+                "safe_temp_range": "Safe Temp",
+                "max_humidity_limit": "Max RH (%)",
+                "readings_count": "Valid Readings",
+                "invalid_readings": "Invalid",
+                "avg_temp": "Avg Temp (°C)",
+                "avg_humidity": "Avg RH (%)",
+                "temp_breach_count": "Temp Breaches",
+                "hum_breach_count": "RH Breaches",
+                "compliance_rate_pct": "Compliance (%)",
+                "avg_risk_score": "Avg Risk Score",
+            }),
+            width="stretch",
+            height=240,
+        )
+
+        if not cond_alerts_df.empty:
+            with st.expander(f"🚨 View Commodity Storage Limit Breach Alerts ({len(cond_alerts_df):,} records)", expanded=False):
+                st.dataframe(
+                    cond_alerts_df.head(50).rename(columns={
+                        "sensor_id": "Sensor ID",
+                        "shipment_id": "Shipment ID",
+                        "commodity_name": "Commodity",
+                        "timestamp": "Timestamp",
+                        "temperature": "Temp (°C)",
+                        "safe_temp_range": "Safe Temp",
+                        "humidity": "RH (%)",
+                        "max_humidity_limit": "Max RH (%)",
+                        "breach_reason": "Limit Breach Detail",
+                    }),
+                    width="stretch",
+                    height=220,
+                )
+    else:
+        st.info("No linked commodity and sensor telemetry records available for storage condition analysis.")
 
 
 if __name__ == "__main__":
