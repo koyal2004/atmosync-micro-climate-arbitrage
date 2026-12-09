@@ -13,6 +13,7 @@ import pandas as pd
 import numpy as np
 from typing import Dict, Any, Tuple
 from utils.constants import SENSITIVITY_WEIGHTS, RISK_TIERS
+from utils.helpers import safe_float
 
 
 def get_recommended_action(risk_category: str, temp_score: float, hum_score: float, vibe_score: float) -> str:
@@ -85,13 +86,6 @@ def calculate_shipment_risk(
     else:
         sensor_dict = {}
 
-    def _valid_num(val: Any, default: float) -> float:
-        try:
-            f = float(val)
-            return default if pd.isna(f) else f
-        except (TypeError, ValueError):
-            return default
-
     results = []
 
     for _, ship in shipments_df.iterrows():
@@ -103,27 +97,27 @@ def calculate_shipment_risk(
             "commodity_name": "Unknown", "estimated_shelf_life_days": 14
         })
 
-        opt_temp = _valid_num(meta.get("optimal_temperature"), 10.0)
-        min_temp = _valid_num(meta.get("minimum_temperature"), 5.0)
-        max_temp = _valid_num(meta.get("maximum_temperature"), 15.0)
+        opt_temp = safe_float(meta.get("optimal_temperature"), 10.0)
+        min_temp = safe_float(meta.get("minimum_temperature"), 5.0)
+        max_temp = safe_float(meta.get("maximum_temperature"), 15.0)
         if min_temp > max_temp:
             min_temp, max_temp = max_temp, min_temp
-        opt_hum = _valid_num(meta.get("optimal_humidity"), 85.0)
-        max_hum = _valid_num(meta.get("maximum_humidity"), 95.0)
+        opt_hum = safe_float(meta.get("optimal_humidity"), 85.0)
+        max_hum = safe_float(meta.get("maximum_humidity"), 95.0)
 
         # Sensor readings with NaN-safe fallback
         sns = sensor_dict.get(s_id, {})
         has_telemetry = bool(sns) and any(
             pd.notna(sns.get(k)) for k in ("temperature_mean", "humidity_mean", "vibration_mean")
         )
-        avg_temp = _valid_num(sns.get("temperature_mean"), opt_temp)
-        last_temp = _valid_num(sns.get("temperature_last"), avg_temp)
-        avg_hum = _valid_num(sns.get("humidity_mean"), opt_hum)
-        last_hum = _valid_num(sns.get("humidity_last"), avg_hum)
-        avg_vibe = _valid_num(sns.get("vibration_mean"), 0.8)
+        avg_temp = safe_float(sns.get("temperature_mean"), opt_temp)
+        last_temp = safe_float(sns.get("temperature_last"), avg_temp)
+        avg_hum = safe_float(sns.get("humidity_mean"), opt_hum)
+        last_hum = safe_float(sns.get("humidity_last"), avg_hum)
+        avg_vibe = safe_float(sns.get("vibration_mean"), 0.8)
 
         # Transit duration: prefer valid schedule dates, fallback to distance / 420 km/day
-        dist_km = max(0.0, _valid_num(ship.get("distance_km"), 0.0))
+        dist_km = max(0.0, safe_float(ship.get("distance_km"), 0.0))
         dep_dt = pd.to_datetime(ship.get("departure_date"), errors="coerce")
         arr_dt = pd.to_datetime(ship.get("expected_arrival_date"), errors="coerce")
         if pd.notna(dep_dt) and pd.notna(arr_dt) and arr_dt >= dep_dt:
@@ -169,12 +163,12 @@ def calculate_shipment_risk(
             category = "Low"
 
         # Quality estimation
-        init_qual = _valid_num(ship.get("initial_quality_percentage"), 95.0)
+        init_qual = safe_float(ship.get("initial_quality_percentage"), 95.0)
         est_loss_pct = round(min(60.0, (risk_score / 100.0) * 35.0 + (transit_days * 0.8)), 1)
         est_curr_qual = round(max(30.0, init_qual - est_loss_pct), 1)
 
         # Remaining shelf life
-        shelf_base = max(1.0, _valid_num(meta.get("estimated_shelf_life_days"), 14.0))
+        shelf_base = max(1.0, safe_float(meta.get("estimated_shelf_life_days"), 14.0))
         shelf_consumed = transit_days * (1.0 + (risk_score / 45.0))
         rem_shelf = round(max(0.2, shelf_base - shelf_consumed), 1)
 
@@ -242,7 +236,7 @@ def calculate_shipment_risk(
             "estimated_quality_loss_pct": est_loss_pct,
             "estimated_remaining_shelf_life": rem_shelf,
             "distance_km": dist_km,
-            "quantity_kg": _valid_num(ship.get("quantity_kg"), 0.0),
+            "quantity_kg": safe_float(ship.get("quantity_kg"), 0.0),
             "source_market_id": ship.get("source_market_id", ""),
             "destination_market_id": ship.get("destination_market_id", ""),
             "departure_date": ship.get("departure_date", ""),

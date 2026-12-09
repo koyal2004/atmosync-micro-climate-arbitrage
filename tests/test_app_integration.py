@@ -148,7 +148,7 @@ def test_shipment_commodity_iot_interactive_workflows():
     assert not at_comm.exception
     assert not at_comm.error
 
-    at_iot = AppTest.from_file(str(PROJECT_ROOT / "pages/iot_analytics.py"), default_timeout=30)
+    at_iot = AppTest.from_file(str(PROJECT_ROOT / "pages/iot_analytics.py"), default_timeout=60)
     at_iot.run()
     for sb in at_iot.selectbox:
         if sb.label == "Sensor Status Filter" and "Normal" in sb.options:

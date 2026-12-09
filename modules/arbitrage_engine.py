@@ -12,7 +12,7 @@ actual market trading positions or commercial recommendations.
 import pandas as pd
 import numpy as np
 from typing import Dict, Any, List, Optional
-from utils.helpers import haversine_distance
+from utils.helpers import haversine_distance, safe_float
 
 
 def evaluate_arbitrage_opportunities(
@@ -43,13 +43,6 @@ def evaluate_arbitrage_opportunities(
     ):
         return pd.DataFrame()
 
-    def _num(val: Any, default: float) -> float:
-        try:
-            f = float(val)
-            return default if pd.isna(f) else f
-        except (TypeError, ValueError):
-            return default
-
     # Create market coordinate lookup with NaN-safe defaults
     mkt_lookup = {}
     for _, row in markets_df.iterrows():
@@ -58,8 +51,8 @@ def evaluate_arbitrage_opportunities(
             continue
         mkt_lookup[str(m_id)] = {
             "name": str(row.get("market_name", "Market") or "Market"),
-            "lat": _num(row.get("latitude"), 13.0),
-            "lon": _num(row.get("longitude"), 80.0),
+            "lat": safe_float(row.get("latitude"), 13.0),
+            "lon": safe_float(row.get("longitude"), 80.0),
             "state": str(row.get("state", "Unknown") or "Unknown"),
         }
     if not mkt_lookup:
@@ -104,23 +97,23 @@ def evaluate_arbitrage_opportunities(
         c_id = ship.get("commodity_id", "")
         src_id = str(ship.get("source_market_id", ""))
         curr_dst_id = str(ship.get("destination_market_id", ""))
-        qty = _num(ship.get("quantity_kg"), 0.0)
+        qty = safe_float(ship.get("quantity_kg"), 0.0)
         if qty <= 0:
             continue
 
         c_meta = comm_lookup.get(c_id, {"commodity_name": "Commodity", "base_price_per_kg": 30.0})
-        base_price = max(1.0, _num(c_meta.get("base_price_per_kg"), 30.0))
+        base_price = max(1.0, safe_float(c_meta.get("base_price_per_kg"), 30.0))
 
         # Baseline prices
-        src_p = round(_num(price_lookup.get((c_id, src_id)), base_price * 0.95), 2)
-        curr_dst_p = round(_num(price_lookup.get((c_id, curr_dst_id)), base_price * 1.05), 2)
+        src_p = round(safe_float(price_lookup.get((c_id, src_id)), base_price * 0.95), 2)
+        curr_dst_p = round(safe_float(price_lookup.get((c_id, curr_dst_id)), base_price * 1.05), 2)
 
         curr_dst_info = mkt_lookup.get(curr_dst_id, {"lat": 13.0, "lon": 80.0, "name": "Current Mandi", "state": "Tamil Nadu"})
         src_info = mkt_lookup.get(src_id, {"lat": 13.0, "lon": 80.0, "name": "Origin Mandi", "state": "Tamil Nadu"})
 
         # Quality loss from risk engine or status
         ship_status = str(ship.get("shipment_status", "Unknown") or "Unknown")
-        q_loss_pct = _num(risk_lookup.get(s_id), 8.0 if ship_status == "At Risk" else 2.5)
+        q_loss_pct = safe_float(risk_lookup.get(s_id), 8.0 if ship_status == "At Risk" else 2.5)
         q_loss = round(min(0.60, max(0.0, q_loss_pct / 100.0)), 3)
 
         # Deterministic candidate destination market selection

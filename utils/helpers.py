@@ -7,7 +7,7 @@ import logging
 import math
 import re
 from datetime import datetime
-from typing import Union, Optional
+from typing import Any, Optional, Union
 
 _helpers_logger = logging.getLogger("atmosync.helpers")
 
@@ -33,6 +33,17 @@ def sanitize_error_message(err: Union[Exception, str], user_context: str = "Oper
     # Keep message concise and safe
     short_detail = redacted.splitlines()[0][:180]
     return f"{user_context}: {short_detail}"
+
+
+def safe_float(val: Any, default: float = 0.0) -> float:
+    """Safely convert a scalar to float, returning `default` for None, NaN, inf, or invalid strings."""
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        parsed = float(val)
+        return default if (math.isnan(parsed) or math.isinf(parsed)) else parsed
+    except (TypeError, ValueError):
+        return default
 
 def format_currency(value: Union[int, float], symbol: str = "₹") -> str:
     """Format numbers as Indian Rupee amounts with comma separators."""

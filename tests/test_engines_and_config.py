@@ -24,7 +24,13 @@ from config.settings import (
     get_runtime_config_summary,
     validate_runtime_config,
 )
-from utils.helpers import sanitize_error_message
+from utils.helpers import (
+    format_currency,
+    format_quantity,
+    haversine_distance,
+    safe_float,
+    sanitize_error_message,
+)
 
 
 @pytest.fixture
@@ -394,3 +400,21 @@ def test_runtime_config_summary_and_validation(tmp_path):
     validation = validate_runtime_config()
     assert validation["is_valid"] is True
     assert validation["warnings"] == []
+
+
+def test_helper_utilities_safe_float_formatting_and_haversine():
+    """Verify shared numeric coercion, distance, and formatting helpers."""
+    assert safe_float("42.5") == 42.5
+    assert safe_float(None, 7.0) == 7.0
+    assert safe_float(float("nan"), 3.0) == 3.0
+    assert safe_float(float("inf"), 3.0) == 3.0
+    assert safe_float(True, 5.0) == 5.0
+    assert safe_float("bad", 9.5) == 9.5
+
+    assert haversine_distance(13.0827, 80.2707, 13.0827, 80.2707) == 0.0
+    dist_chennai_blr = haversine_distance(13.0827, 80.2707, 12.9716, 77.5946)
+    assert 280.0 <= dist_chennai_blr <= 300.0
+
+    assert "₹" in format_currency(12500.0)
+    assert "MT" in format_quantity(2500.0)
+    assert "kg" in format_quantity(500.0)
