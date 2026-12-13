@@ -1,11 +1,3 @@
-"""
-AtmoSync - Micro-Climate Arbitrage Analytics
-Root Application Entrypoint & Streamlit Multipage Orchestrator.
-
-Enterprise-grade agricultural supply-chain monitoring dashboard
-with eight navigable analytical modules.
-"""
-
 import sys
 import logging
 from pathlib import Path
